@@ -16,12 +16,6 @@ from paperaloud.render import RenderOptions, build_script, chapters, to_markdown
 FIX = Path(__file__).parent / "fixtures"
 
 
-@pytest.fixture(scope="session")
-def sample_pdf(tmp_path_factory):
-    from make_pdf import build
-    p = tmp_path_factory.mktemp("pdf") / "sample.pdf"
-    build(str(p))
-    return p
 
 
 # --- JATS -------------------------------------------------------------------

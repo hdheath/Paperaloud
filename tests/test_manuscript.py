@@ -134,3 +134,49 @@ def test_mend_breaks():
     vocab = Counter({"carcinogenesis": 3, "long-read": 4, "read": 9})
     assert _mend_breaks("impedes carcino- genesis in long- read data", vocab) == \
         "impedes carcinogenesis in long-read data"
+
+
+def test_library_search(tmp_path):
+    from paperaloud.library import looks_like_query, search
+    for key, name in [("AB12", "Wick - 2019 - Badread simulation of error-prone long reads.pdf"),
+                      ("CD34", "Çelik and Mortazavi - 2022 - Analysis of long reads with LAPA.pdf"),
+                      ("EF56", "Çelik and Mortazavi - 2022 - Analysis of long reads with LAPA.pdf"),
+                      ("GH78", "notes.txt")]:
+        (tmp_path / key).mkdir()
+        (tmp_path / key / name).write_bytes(b"%PDF-1.4")
+    assert [p.name[:4] for p in search("long reads", tmp_path)] == ["Wick", "Çeli"]   # duplicate dropped
+    assert search("celik 2022", tmp_path)[0].parent.name in ("CD34", "EF56")           # accents folded
+    assert search("ritter", tmp_path) == []
+    assert looks_like_query("ritter 2024") and not looks_like_query("paper.pdf")
+    assert not looks_like_query("12345678")
+
+
+def test_cli_finds_paper_by_words(tmp_path, sample_pdf, capsys):
+    import shutil
+    from paperaloud.cli import main
+    lib = tmp_path / "lib" / "ZZ99"
+    lib.mkdir(parents=True)
+    shutil.copy(sample_pdf, lib / "Example et al. - 2026 - A made-up test paper.pdf")
+    assert main(["made-up 2026", "--library", str(tmp_path / "lib"), "--outline"]) == 0
+    got = capsys.readouterr()
+    assert "Title:" in got.out + got.err and "Found Example" in got.err
+    assert main(["nosuchword", "--library", str(tmp_path / "lib"), "--outline"]) == 1
+
+
+def test_feed(tmp_path):
+    import json
+    from xml.etree import ElementTree as ET
+    from paperaloud.feed import write_feed
+    (tmp_path / "paper one.listen.m4a").write_bytes(b"0" * 10)
+    (tmp_path / "paper one.podcast.m4a").write_bytes(b"0" * 20)
+    (tmp_path / "paper one.json").write_text(json.dumps(
+        {"title": "A & B in <cells>", "authors": ["Ada Example", "Grace Sample"], "journal": "J. Test.",
+         "year": 2026, "abstract": "We tested it."}))
+    root = ET.parse(write_feed(tmp_path, "https://example.org/papers")).getroot()
+    items = root.findall("./channel/item")
+    assert len(items) == 2
+    titles = sorted(i.findtext("title") for i in items)
+    assert titles == ["A & B in <cells> (discussion)", "A & B in <cells> (full text)"]
+    enc = items[0].find("enclosure")
+    assert enc.get("url").startswith("https://example.org/papers/paper%20one.") and enc.get("type") == "audio/mp4"
+    assert "Ada Example et al., J. Test. 2026. We tested it." == items[0].findtext("description")

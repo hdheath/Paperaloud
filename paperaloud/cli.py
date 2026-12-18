@@ -84,10 +84,24 @@ def main(argv=None) -> int:
     a.add_argument("--voice", default=None, help="narration voice (macOS: see `say -v '?'`)")
     a.add_argument("--voices", default=None, help="two podcast voices, comma-separated (e.g. Samantha,Daniel)")
     a.add_argument("--rate", type=int, default=None, help="speaking rate in words per minute")
+    a.add_argument("--feed", metavar="URL", default=None,
+                   help="write feed.xml (a podcast feed) for the audio in the output folder; "
+                        "URL is the web address the folder will be served from")
+    a.add_argument("--feed-title", default="Papers, read aloud", help="name of the podcast feed")
+    ap.add_argument("--library", default=None,
+                    help="folder of PDFs to search when an input is words rather than a file, "
+                         "e.g. `paperaloud \"ritter 2024\"` (default: $PAPERALOUD_LIBRARY or ~/Zotero/storage)")
+    ap.add_argument("--find", action="store_true",
+                    help="only list the library PDFs that match the words given, then exit")
     ap.add_argument("--version", action="version", version=f"paperaloud {__version__}")
     args = ap.parse_args(argv)
 
     formats = {f.strip() for f in args.format.split(",") if f.strip()}
+    if args.feed:
+        formats.add("json")             # the feed takes titles and summaries from it
+        if not args.outdir:
+            print("error: --feed needs -o FOLDER (the folder you will put online)", file=sys.stderr)
+            return 2
     opts = RenderOptions(skip=tuple(x.strip() for x in args.skip.split(",") if x.strip()),
                          include_methods=args.include_methods, figures=args.figures,
                          speech=not args.no_speech)
@@ -109,7 +123,32 @@ def main(argv=None) -> int:
             return 2
 
     status = 0
+    from .fetch import classify_id
+    from .library import default_library, looks_like_query, search
+    inputs = []
     for src in args.inputs:
+        if not args.find and (Path(src).exists() or classify_id(src) or not looks_like_query(src)):
+            inputs.append(src)
+            continue
+        root = args.library or default_library()
+        if not root:
+            print(f"error: {src!r} is not a file; to search by words, pass --library FOLDER "
+                  "or set PAPERALOUD_LIBRARY", file=sys.stderr)
+            status = 1
+            continue
+        hits = search(src, root)
+        if args.find or len(hits) != 1:
+            print(f"{len(hits)} match(es) for {src!r} in {root}:", file=sys.stderr if not args.find else sys.stdout)
+            for h in hits:
+                print(f"  {h}", file=sys.stderr if not args.find else sys.stdout)
+            if not args.find:
+                print("  add a word (author, year or a title word) to pick one, or pass the path."
+                      if hits else "  nothing found; check the spelling or pass the path.", file=sys.stderr)
+                status = 1
+            continue
+        print(f"Found {hits[0].name}", file=sys.stderr)
+        inputs.append(str(hits[0]))
+    for src in inputs:
         print(f"Reading {src} ...", file=sys.stderr)
         try:
             paper = load(src, online=args.online, log=lambda m: print(m, file=sys.stderr))
@@ -187,6 +226,10 @@ def main(argv=None) -> int:
             print(f"  note: {w}", file=sys.stderr)
         for f in written:
             print(f"  wrote {f}", file=sys.stderr)
+    if args.feed:
+        from .feed import write_feed
+        f = write_feed(args.outdir, args.feed, args.feed_title)
+        print(f"wrote {f}", file=sys.stderr)
     if client and client.calls:
         u = client.usage
         print(f"Claude: {client.calls} requests, {u['input_tokens']:,} input / "
