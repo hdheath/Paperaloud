@@ -1,7 +1,7 @@
 """Command-line interface.
 
     paperaloud paper.pdf                      # -> paper.listen.txt and paper.md
-    paperaloud PMC6739133 --claude            # fetch JATS, add Claude's explanations
+    paperaloud PMC1234567 --claude            # fetch JATS, add Claude's explanations
     paperaloud papers/*.pdf -o out/ --split   # one file per section, for chapters
     paperaloud paper.pdf --outline            # just show what was detected
 """
@@ -67,6 +67,17 @@ def main(argv=None) -> int:
                    help="send each figure image (PDF input) so Claude can describe what it actually shows")
     g.add_argument("--model", default=None, help="Claude model (default: $PAPERALOUD_MODEL or claude-sonnet-5-5)")
     g.add_argument("--workers", type=int, default=4, help="parallel Claude requests (default 4)")
+    g.add_argument("--podcast", action="store_true",
+                   help="also write a two-host podcast script (.podcast.txt) grounded in each section")
+    g.add_argument("--minutes-per-section", type=float, default=2.5,
+                   help="podcast length per section (default 2.5)")
+
+    a = ap.add_argument_group("audio (uses your computer's built-in voices: macOS `say` or espeak-ng)")
+    a.add_argument("--audio", action="store_true",
+                   help="also make audio: the narration, and the podcast if --podcast is on")
+    a.add_argument("--voice", default=None, help="narration voice (macOS: see `say -v '?'`)")
+    a.add_argument("--voices", default=None, help="two podcast voices, comma-separated (e.g. Samantha,Daniel)")
+    a.add_argument("--rate", type=int, default=None, help="speaking rate in words per minute")
     ap.add_argument("--version", action="version", version=f"paperaloud {__version__}")
     args = ap.parse_args(argv)
 
@@ -75,6 +86,14 @@ def main(argv=None) -> int:
                          include_methods=args.include_methods, figures=args.figures,
                          speech=not args.no_speech)
     client = None
+    if args.podcast and not args.claude:
+        args.claude = True
+        args.layers = args.layers if "--layers" in (argv or sys.argv) else "overview,figures"
+    if args.audio:
+        from .audio import engine
+        if not engine():
+            print("error: --audio needs macOS `say` or espeak-ng (or set PAPERALOUD_TTS_CMD)", file=sys.stderr)
+            return 2
     if args.claude:
         from .claude import Client, DEFAULT_MODEL, ClaudeError
         try:
@@ -131,6 +150,24 @@ def main(argv=None) -> int:
                 f = d / f"{_slug(name)}.txt"
                 f.write_text(to_text(part, opts), encoding="utf-8")
                 written.append(f)
+        if args.podcast:
+            from .podcast import build_podcast, to_script_text
+            turns = build_podcast(paper, client, level=args.level,
+                                  minutes_per_section=args.minutes_per_section,
+                                  include_methods=args.include_methods, workers=args.workers,
+                                  log=lambda m: print(m, file=sys.stderr))
+            f = stem.with_suffix(".podcast.txt")
+            f.write_text(to_script_text(turns, paper.title), encoding="utf-8")
+            written.append(f)
+        if args.audio:
+            from .audio import narrate, voice_dialogue
+            log = lambda m: print(m, file=sys.stderr)
+            written.append(narrate(to_text(sc, opts), Path(str(stem) + ".listen"), voice=args.voice,
+                                   rate=args.rate, log=log))
+            if args.podcast and turns:
+                voices = tuple(v.strip() for v in args.voices.split(",")) if args.voices else None
+                written.append(voice_dialogue(turns, Path(str(stem) + ".podcast"), voices=voices,
+                                              rate=args.rate, log=log))
         words = sum(len(b.text.split()) for b in sc.blocks)
         print(f"  {len(paper.sections)} sections, {len(paper.figures)} figures, "
               f"~{words:,} words (~{words / 150:.0f} min at 150 wpm)", file=sys.stderr)

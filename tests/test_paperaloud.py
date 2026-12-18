@@ -156,3 +156,31 @@ def test_claude_requires_key(monkeypatch, capsys):
 ])
 def test_classify_id(s, kind):
     assert classify_id(s) == kind
+
+
+def test_podcast_and_audio_fake(tmp_path, monkeypatch):
+    """Podcast script with a fake Claude, voiced by a fake TTS command that writes silent WAVs."""
+    import wave
+    monkeypatch.setenv("PAPERALOUD_FAKE_CLAUDE", "1")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    tts = tmp_path / "fake_tts.py"
+    tts.write_text(
+        "import sys, wave\n"
+        "w = wave.open(sys.argv[2], 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)\n"
+        "w.writeframes(b'\\x00\\x00' * 800); w.close()\n")
+    monkeypatch.setenv("PAPERALOUD_TTS_CMD", f"python3 {tts} {{text}} {{out}}")
+    rc = main([str(FIX / "sample_jats.xml"), "-o", str(tmp_path), "--podcast", "--audio"])
+    assert rc == 0
+    script = (tmp_path / "sample_jats.podcast.txt").read_text()
+    assert script.startswith("Isoform-specific")
+    audio = list(tmp_path.glob("sample_jats.listen.*"))
+    audio = [a for a in audio if a.suffix in (".wav", ".m4a")]
+    assert audio, "narration audio not written"
+    pod = [a for a in tmp_path.glob("sample_jats.podcast.*") if a.suffix in (".wav", ".m4a")]
+    assert pod
+
+
+def test_parse_dialogue():
+    from paperaloud.podcast import parse_dialogue
+    turns = parse_dialogue("ALEX: Hello there.\nSAM: Hi!\ncontinued line\n**ALEX:** Bye.")
+    assert turns == [("ALEX", "Hello there."), ("SAM", "Hi! continued line"), ("ALEX", "Bye.")]
