@@ -1460,7 +1460,12 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
 
         m = CAPTION_RE.match(text)
         if m and l.size <= body + 0.5 and \
-                (new_block or l.size < body - 0.3 or l.bold or _is_bold(l.words[0]["fontname"])):
+                (new_block or l.size < body - 0.3 or l.bold or _is_bold(l.words[0]["fontname"])
+                 or (last is not None and last.page == l.page and last.size < body - 1.5
+                     and not re.match(r"\S+\s*\S+\s*[),;]", text))        # follows figure labels
+                 or (not re.match(r"\S+\s*\S+\s*[),;]", text) and any(
+                     -4 <= l.top - r[3] < 40 and min(r[2], l.x1) > max(r[0], l.x0)
+                     for r in page_regions.get(l.page) or []))):     # sits right under a drawing
             flush_para()
             label = m.group(1).upper()
             cap_lines = _gather_caption(l, by_page, consumed, body, heights, line_gap)
@@ -1491,6 +1496,22 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         body = small_body if (small_body and cur is not None and l.size < main_body - 0.7 and
                               cur.kind in ("methods", "references", "acknowledgments",
                                            "supplementary")) else main_body
+        # A reference list with no heading (Nature letters): small print starting "1. Surname, A."
+        if small_body and l.size <= main_body - 0.7 and cur is not None and \
+                not any(x.kind == "references" for x in sections) and \
+                new_block and re.match(
+                    r"^(?:1\.\s+)?[A-Z][\w'’-]+(?:\s(?:de|van|von|der|la|[\w'’-]+)){0,3},\s+[A-Z]\."
+                    r"(?:\s?[A-Z]\.)*\s*(?:,|&|et al|and\b)", text) and \
+                len(re.findall(r"\((?:19|20)\d\d\)|\b(?:19|20)\d\d[;.]",
+                               " ".join(x.text for x in lines[idx:idx + 12]))) >= 2:
+            flush_para()
+            cur = Section(title="References", kind="references")
+            head_size[id(cur)] = l.size
+            head_style[id(cur)] = _style(l)
+            sections.append(cur)
+            cur_sub = None
+            dangling.clear()
+            body = small_body
         low = re.sub(r"^[\dIVX.\s]+", "", text.lower()).strip(" .:")
         keyword_head = low in MAJOR_WORDS and new_block and l.size >= main_body - 3 and \
             (l.bold or l.size >= body + 0.4 or text.isupper() or len(text.split()) <= 4)

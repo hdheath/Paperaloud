@@ -51,8 +51,8 @@ _INVISIBLE = re.compile(r"\s*\u2063(?:\s*[,;\u2013\u2014-]?\s*\u2063)*")
 
 _FIG_REF = (
     r"(?:Supplementa(?:ry|l)\s+|Extended\s+Data\s+|Appendix\s+|Expanded\s+View\s+)?"
-    r"(?:Fig(?:ure)?s?\.?|Tables?|Movies?|Videos?|Data(?:sets?)?|Files?|Notes?|Text)\s*"
-    r"(?:(?:S|EV)\s?)?\d+(?:[a-z]{1,4}(?![a-z])|\s?[A-Za-z](?![a-z]))?"
+    r"(?:Fig(?:ure)?s?\.?|Tables?|Movies?|Videos?|Data(?:sets?)?|Files?|Notes?|Text)[\s-]*"
+    r"(?:(?:S|EV)\s?)?\d+(?:[a-z]{1,4}(?![a-z])|[\s.]?[A-Za-z](?![a-z]))?"
     r"(?:\s?[\u2014\u2013-]\s?(?:figure\s+supplements?|source\s+data|video)\s+\d+[A-Za-z]?)?"
     r"(?:\s*(?:[,\u2013\u2014-]|and|&)\s*(?:(?:Fig(?:ure)?s?\.?\s*)?(?:S|EV)?\d+)?(?:\s?[A-Za-z](?![a-z]))?)*"
 )

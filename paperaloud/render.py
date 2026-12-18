@@ -10,7 +10,7 @@ from .model import Figure, Paper, Section
 
 DEFAULT_SKIP = ("references", "acknowledgments", "figure_legends", "supplementary")
 
-_FIG_MENTION = re.compile(r"\bFig(?:ure)?s?\.?\s*(S?\d{1,2})(?=[A-Za-z]?\b)")
+_FIG_MENTION = re.compile(r"\bFig(?:ure)?s?\.?[\s-]*(S?\d{1,2})(?=[A-Za-z]?\b)", re.I)
 
 
 @dataclass
