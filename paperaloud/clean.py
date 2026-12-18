@@ -146,6 +146,8 @@ _URL = re.compile(r"\s?(?:https?://|www\.)[^\s()]+?(?=[).,;:\]]*(?:\s|$))|\s?doi
 # --- speech normalisation ------------------------------------------------
 
 _SPEECH = [
+    (re.compile(r"\b([35])\s?(?:\u2032|'|\u2019)?\s(and|or|to|versus|vs\.?)\s([35])\s?(?:\u2032|'|\u2019)(?=[\s-])"),
+     r"\1-prime \2 \3-prime"),                      # "5 and 3′ ends" -> both spoken as prime
     (re.compile(r"\b([35])\s?(?:\u2032|'|\u2019)\s?-\s?(?=[A-Za-z35])"), r"\1-prime "),
     (re.compile(r"\b([35])\s?(?:0|\u2032|'|\u2019|\u02b9)\s?(?=[- ]?(?:UTRs?|untranslated|ends?|terminal|terminus|termini|regions?|splice|cap|leader|flank|most|to|-|ss\b|SS\b|RACE|seq|biased|tag|tails?|exons?|sites?))"), r"\1-prime "),
     (re.compile(r"\b([35])\s?(?:\u2032|'|\u2019)"), r"\1-prime"),

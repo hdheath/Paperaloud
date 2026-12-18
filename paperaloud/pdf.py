@@ -1116,8 +1116,41 @@ _FUNCTION_WORDS = frozenset(
     "one three four may will than then but if it they he she his her all any both such no".split())
 
 
+_HYPHEN_MAPS: dict[int, dict] = {}
+
+
+def _restore_hyphens(text: str, vocab: Counter) -> str:
+    """'fulllength' -> 'full-length' when the paper mostly writes it with the hyphen.
+
+    Some PDFs drop a hyphen from the text layer here and there; the paper's own
+    usage elsewhere says which spelling is meant.
+    """
+    table = _HYPHEN_MAPS.get(id(vocab))
+    if table is None:
+        table = {}
+        for word, n in vocab.items():
+            if n >= 2 and word.count("-") == 1:
+                a, b = word.split("-")
+                if len(a) >= 2 and len(b) >= 3 and a.isalpha() and b.isalpha() and vocab[a + b] < n:
+                    table[a + b] = word
+        _HYPHEN_MAPS.clear()
+        _HYPHEN_MAPS[id(vocab)] = table
+    if not table:
+        return text
+
+    def fix(m):
+        w = m.group(0)
+        t = table.get(w.lower())
+        if not t:
+            return w
+        cut = t.index("-")
+        return w[:cut] + "-" + w[cut:]
+    return re.sub(r"\b[A-Za-z]{6,}\b", fix, text)
+
+
 def _join_lines(lines: list[str], vocab: Counter) -> str:
-    return _fix_ligatures(_fix_hyphen_slips(_fix_primes(_join_lines_raw(lines, vocab)), vocab))
+    text = _fix_ligatures(_fix_hyphen_slips(_fix_primes(_join_lines_raw(lines, vocab)), vocab))
+    return _restore_hyphens(text, vocab)
 
 
 def _join_lines_raw(lines: list[str], vocab: Counter) -> str:
