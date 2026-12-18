@@ -71,6 +71,8 @@ def _is_cite_part(p: str) -> bool:
     p = re.sub(r"^(?:e\.g\.,?|see(?: also)?|reviewed in|cf\.|for (?:a )?reviews?,? see|and)\s*", "", p.strip(), flags=re.I)
     if re.fullmatch(rf"{_YEAR}(?:\s*,\s*{_YEAR})*", p):
         return True            # "...; 2004)" continuing the previous author
+    if re.fullmatch(r"[A-Z][\w'’-]+(?:\s(?:and|&)\s[A-Z][\w'’-]+)?\s+et\s+al\.?,?", p):
+        return True            # "(Zhang et al., Chu et al.)" where the reference numbers were superscripts
     return len(p) <= 120 and bool(re.search(r"[A-Z]", p)) and bool(_YEAR_END.search(p))
 
 
@@ -224,6 +226,9 @@ def looks_numbered(text: str) -> bool:
 
 def strip_citations(text: str, numbered: bool = False) -> str:
     text = _INVISIBLE.sub("", text)
+    # "(Zhang et al., Chu et al.)": citations whose numbers or years were set as superscripts
+    text = re.sub(r"\s?\((?:(?:see |e\.g\.,? )?[A-Z][\w'’-]+(?:\s(?:and|&)\s[A-Z][\w'’-]+)?\s+et\s+al\.?"
+                  r"(?:\s*[,;]\s*(?:and\s+)?|\s*(?=\))))+\)", "", text)
     text = _drop_parentheticals(text)
     # Author-year citations inside a sentence: "as shown by Smith et al. (2020)" -> keep the name.
     text = re.sub(rf"(\bet\s*al\.?)\s*\(\s*{_YEAR}(?:\s*[,;]\s*{_YEAR})*\s*\)", r"\1", text)

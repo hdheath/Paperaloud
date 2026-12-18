@@ -48,7 +48,7 @@ BOILERPLATE_RE = re.compile(
     r"open access|research article|submit your next manuscript|check for updates|"
     r"creative commons|this article is licensed|reprints and permissions|"
     r"continued on next page|figure supplement is available|downloaded from|"
-    r"^received:|^accepted:|^published:|^editor:|^copyright|^citation:|^competing interests:$|"
+    r"^received:|^accepted:|^published:|^published online|^received \d|^accepted \d|^editor:|^copyright|^citation:|^competing interests:$|"
     r"access the most recent version|published by cold spring harbor|issn \d{4}-|"
     r"email alerting|this article cites \d+ articles|^©|^\(c\) \d{4}|all rights reserved|"
     r"originally published online|terms of service|permissions\s*$|view the article online|"
@@ -942,6 +942,7 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
     consumed.add(id(start))
     x0, x1 = start.x0, start.x1
     last = start
+    jumped = False
     # Author manuscripts often set the legend title in one size and the legend
     # itself, starting "(A) ...", in another directly underneath.
     title_end = start
@@ -988,6 +989,17 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
             key = (0 if same_row else 1, l.top, l.x0)
             if best is None or key < best[0]:
                 best = (key, l)
+        if best is None and small and not jumped and len(got) >= 3:
+            # Legends under a wide figure are often set in two columns: carry on at the
+            # top of the block to the right, level with where the legend began.
+            side = [l for l in page_lines if id(l) not in consumed and size_ok(l) and l.x0 > x1 + 4
+                    and start.top - 2 <= l.top <= start.top + 2.5 * csize and len(l.words) >= 3
+                    and not CAPTION_RE.match(l.text.strip()) and not TABLE_RE.match(l.text.strip())]
+            if side and last.page == start.page:
+                first = min(side, key=lambda l: (l.x0, l.top))
+                best = ((2, first.top, first.x0), first)
+                jumped = True
+                x0, x1 = first.x0, first.x1
         if best is None and last.bottom > 0.8 * heights[last.page] and (
                 small or not re.search(r"[.!?)\]]$", last.text.strip())):
             # The legend may run on at the top of the next page.
@@ -1600,6 +1612,12 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         keyword_head = low in MAJOR_WORDS and new_block and l.size >= main_body - 3 and \
             (l.bold or l.size >= body + 0.4 or text.isupper() or len(text.split()) <= 4)
 
+        if keyword_head and low in ("background", "introduction", "abstract", "main") and \
+                any(x.kind in ("results", "discussion", "methods") for x in sections):
+            keyword_head = False       # the word again later on (a figure label), not the section
+            if len(text.split()) <= 2:
+                last = l
+                continue
         # Drop small text (in-figure labels, footnotes, table cells) and lone glyphs.
         if l.fig > 0.5 and len(l.words) < 9 and not keyword_head:
             last = l

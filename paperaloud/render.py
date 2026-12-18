@@ -21,6 +21,7 @@ class RenderOptions:
     speech: bool = True            # rewrite notation for text-to-speech
     include_claude: bool = True    # include Claude's notes if present
     note_label: str = "Claude's note"
+    supplementary_figures: bool = False   # read legends of Figure S1 etc. (off: main figures only)
 
 
 @dataclass
@@ -82,7 +83,9 @@ def build_script(paper: Paper, opts: RenderOptions | None = None) -> Script:
         sc.add("text", clean(paper.abstract), section="Abstract")
 
     figs_done: set[str] = set()
-    fig_by_num = {f.label.split()[-1].upper(): f for f in paper.figures}
+    main_figs = [f for f in paper.figures
+                 if opts.supplementary_figures or not re.match(r"S\d", f.label.split()[-1], re.I)]
+    fig_by_num = {f.label.split()[-1].upper(): f for f in main_figs}
 
     def emit_figures_mentioned(raw: str, section: str):
         if opts.figures != "inline":
@@ -119,7 +122,7 @@ def build_script(paper: Paper, opts: RenderOptions | None = None) -> Script:
         emit_section(s, 0)
 
     if opts.figures in ("inline", "end"):
-        rest = [f for f in paper.figures if f.label not in figs_done]
+        rest = [f for f in main_figs if f.label not in figs_done]
         if rest:
             sc.add("heading", "Figures" if opts.figures == "end" else "Other figures", section="Figures")
             for f in rest:
