@@ -118,6 +118,7 @@ def _color_key(c) -> str:
 def _norm(s: str) -> str:
     s = unicodedata.normalize("NFKC", s)
     s = s.replace("\u02b9", "\u2032").replace("\u00b4", "\u2032")    # prime look-alikes
+    s = s.replace("\u2010", "-").replace("\u2011", "-")              # typographic hyphens
     return s.replace("\u00ad", "")
 
 
@@ -354,10 +355,10 @@ def _order_page(page_no, words, width, body_size, doc_gutters=None, regions=None
             short = [l for l in lines if len(l.words) < 9]
             long_ = [l for l in lines if len(l.words) >= 9]
             n_long = sum(len(l.words) for l in long_)
-            if n_long > 0.4 * len(words):
+            if n_long > 0.4 * len(words) or (n_long >= 40 and n_long > 0.6 * len(ws)):
                 for w in ws:
                     w["fig"] = False
-                normal.extend(ws)          # this "figure" is really a text frame
+                normal.extend(ws)          # this "figure" is really a text frame or boxed text
                 continue
             for l in long_:
                 normal.extend(l.words)     # captions or text that sit inside the drawing's box

@@ -45,8 +45,11 @@ def main(argv=None) -> int:
         description="Turn research papers (PDF or JATS XML) into clean, sectioned text for listening.")
     ap.add_argument("inputs", nargs="+", help="PDF or JATS XML files, or a PMCID / PMID / DOI to fetch")
     ap.add_argument("-o", "--outdir", default=None, help="output folder (default: next to each input)")
-    ap.add_argument("-f", "--format", default="txt,md",
-                    help="comma list of txt, md, json (default: txt,md)")
+    ap.add_argument("-f", "--format", default="txt,md,html",
+                    help="comma list of txt, md, html, json (default: txt,md,html). "
+                         "html is a reader page that speaks the paper in your browser")
+    ap.add_argument("--no-images", action="store_true",
+                    help="leave figure images out of the html reader (smaller file)")
     ap.add_argument("--outline", action="store_true", help="print the detected structure and exit")
     ap.add_argument("--split", action="store_true", help="also write one .txt per top-level section")
     ap.add_argument("--figures", choices=["inline", "end", "none"], default="inline",
@@ -141,6 +144,12 @@ def main(argv=None) -> int:
         if "md" in formats:
             f = stem.with_suffix(".md")
             f.write_text(to_markdown(sc, opts), encoding="utf-8")
+            written.append(f)
+        if "html" in formats:
+            from .player import to_html
+            f = stem.with_suffix(".html")
+            pdf_for_images = src if (p.exists() and src.lower().endswith(".pdf")) else None
+            f.write_text(to_html(paper, opts, pdf_for_images, images=not args.no_images), encoding="utf-8")
             written.append(f)
         if "json" in formats:
             f = stem.with_suffix(".json")
