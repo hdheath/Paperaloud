@@ -193,3 +193,46 @@ def test_digest(manuscript, sample_pdf, tmp_path):
     assert md.count("\n## ") == 2 and "min to listen in full" in md
     assert main([manuscript, str(sample_pdf), "-o", str(tmp_path), "-f", "txt", "--digest"]) == 0
     assert (tmp_path / "digest.listen.txt").exists() and (tmp_path / "digest.md").exists()
+
+
+@pytest.fixture(scope="module")
+def nature_style(tmp_path_factory):
+    """Main text at 9.5 pt, a two-column legend at 7 pt, and an Extended Data figure with the same number."""
+    path = str(tmp_path_factory.mktemp("nat") / "nature.pdf")
+    c = canvas.Canvas(path, pagesize=letter)
+    y = _lines(c, 40, H - 60, "Helvetica-Bold", 11, ["Results"]) - 2
+    _lines(c, 40, y, "Times-Roman", 9.5, _wrap(c, FILLER * 9 + "See Fig. 1 and Extended Data Fig. 1.",
+                                               "Times-Roman", 9.5, W - 80), 12)
+    c.rect(60, 330, 480, 160, fill=1)
+    legend = ("Fig. 1 | Dose changes the reporter signal. a, Design of the reporter used in every panel. "
+              "b, Signal in three replicate cultures by dose. c, The same cultures after washing, shown with "
+              "the untreated control and a second batch of cells that were grown apart from the rest. "
+              "d, Summary of all doses in one panel. Bars show the mean of the replicate cultures and "
+              "the error bars show their spread across the three batches.")
+    rows = _wrap(c, legend, "Helvetica", 7, 252)
+    half = (len(rows) + 1) // 2
+    _lines(c, 40, 310, "Helvetica", 7, rows[:half], 10)
+    _lines(c, 306, 310, "Helvetica", 7, rows[half:], 10)
+    c.showPage()
+    c.rect(60, 430, 480, 300, fill=1)
+    _lines(c, 40, 410, "Helvetica", 7, ["Extended Data Fig. 1 | A longer legend for the extra figure. a, This legend",
+                                        "is longer than the one for the main figure with the same number, and it used",
+                                        "to replace it. b, More words about panels that only appear in this figure,",
+                                        "with enough detail to outweigh the main legend by a comfortable margin here."], 10)
+    c.showPage()
+    c.save()
+    return path
+
+
+def test_two_column_legend_and_extended_data(nature_style):
+    p = parse_pdf(nature_style)
+    figs = {f.label: f for f in p.figures}
+    assert set(figs) == {"Figure 1", "Extended Data Figure 1"}
+    main = figs["Figure 1"].caption
+    assert main.startswith("Dose changes the reporter signal")
+    assert "second batch of cells that were grown apart" in main and main.endswith("three batches")   # both blocks
+    assert figs["Extended Data Figure 1"].caption.startswith("A longer legend")
+    text = to_text(build_script(p))
+    assert "Figure 1. Dose changes" in text and "A longer legend" not in text           # extras are not read by default
+    assert "A longer legend" in to_text(build_script(p, RenderOptions(supplementary_figures=True)))
+    assert "Bars show" not in " ".join(s.all_text() for s in p.sections)               # legend text stays out of the body

@@ -84,6 +84,7 @@ The main options:
 | `--no-images` | Leave figure images out of the reader page |
 | `--figures inline\|end\|none` | Where figure descriptions go. Default: right after the paragraph that first mentions them. |
 | `--include-methods` | Read Methods too (skipped by default) |
+| `--supplementary-figures` | Also read legends of supplementary and Extended Data figures found in the PDF (skipped by default) |
 | `--skip references,acknowledgments,…` | Section types to leave out |
 | `--no-speech` | Keep symbols as written (3′, ±, µM) |
 | `--level expert\|grad\|general` | Who Claude's explanations are written for |
@@ -105,7 +106,7 @@ A PDF only has characters at positions, so `paperaloud/pdf.py` rebuilds the stru
 
 1. **Reading order** (`layout.py`). Each page is cut into horizontal strips, strips that share a column gutter are grouped, and each group is split at the gutter and handled again (a recursive XY-cut). This copes with layouts that change partway down a page: two columns under a full-width abstract, a narrow text column beside a wide figure, three columns, margin notes. Sideways (landscape) pages are turned upright first.
 2. **Figures.** Drawings are found as clusters of vector shapes or images, and treated as solid blocks so axis labels can't confuse the layout. Labels inside them are dropped. Boxed text (an abstract in a frame) is recognised as text.
-3. **Legends.** A legend starts at a line like `Figure 3.` / `Fig. 2 |` / `Figure 8:` and is collected by position: the nearest lines below in the legend's type size, across column and page breaks. A legend whose title and body are set in different sizes is kept together. In manuscripts that put each figure on its own page labelled only "Figure 3", the page is still picked up so the picture appears in the reader, with or without a legend.
+3. **Legends.** A legend starts at a line like `Figure 3.` / `Fig. 2 |` / `Figure 8:` and is collected by position: the nearest lines below in the legend's type size, across column and page breaks. A legend whose title and body are set in different sizes is kept together, and a legend set in two columns under a wide figure (Nature-family journals) is followed into its second column. "Extended Data Fig. 3" and "Supplementary Figure 3" are kept apart from Figure 3. In manuscripts that put each figure on its own page labelled only "Figure 3", the page is still picked up so the picture appears in the reader, with or without a legend.
 4. **Small type.** Superscript citation numbers are removed. Subscripts and exponents are glued back onto their word (`tRNAi`, `10^5`). Words set in small capitals stay in the line.
 5. **Page furniture.** Running headers and footers, page numbers, manuscript line numbers, publisher cover sheets, tables of contents, licence lines and banner words ("REVIEWS", "OPEN") are dropped.
 6. **Type sizes.** The main text size is the largest size that is still very common, so long methods and reference sections in small print don't get mistaken for the body. Inside Methods, References and the sections after them, lines are judged against the small-print size instead.
@@ -146,6 +147,7 @@ It prints one line per paper and flags the ones worth a look (missing figure num
 - The reader page uses your browser's voices. On an iPhone, speech stops when the screen locks. For locked-screen listening, use `--audio` files or a read-aloud app with the `.listen.txt`.
 - Scanned PDFs with no text layer need OCR first (`ocrmypdf in.pdf out.pdf`).
 - Equations and tables are skipped, not read.
+- Labels inside multi-panel figures are occasionally taken for subsection headings.
 - Large PDFs with very detailed vector figures are slow: one 47 MB paper took over three minutes.
 - Papers with no headings at all (short letters, one-page notes) come out as a single "Introduction".
 - Reviews with text-heavy figures are the hardest PDFs. Check `--outline`.
