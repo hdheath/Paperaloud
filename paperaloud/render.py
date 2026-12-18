@@ -10,7 +10,8 @@ from .model import Figure, Paper, Section
 
 DEFAULT_SKIP = ("references", "acknowledgments", "figure_legends", "supplementary")
 
-_FIG_MENTION = re.compile(r"\bFig(?:ure)?s?\.?[\s-]*(S?\d{1,2})(?=[A-Za-z]?\b)", re.I)
+_FIG_MENTION = re.compile(r"(?<!Data )(?<!Supplementary )(?<!Supplemental )(?<!Appendix )"
+                          r"\bFig(?:ure)?s?\.?[\s-]*(S?\d{1,2})(?=[A-Za-z]?\b)", re.I)
 
 
 @dataclass
@@ -84,8 +85,9 @@ def build_script(paper: Paper, opts: RenderOptions | None = None) -> Script:
 
     figs_done: set[str] = set()
     main_figs = [f for f in paper.figures
-                 if opts.supplementary_figures or not re.match(r"S\d", f.label.split()[-1], re.I)]
-    fig_by_num = {f.label.split()[-1].upper(): f for f in main_figs}
+                 if opts.supplementary_figures or not (
+                     re.match(r"S\d", f.label.split()[-1], re.I) or f.label.startswith("Extended"))]
+    fig_by_num = {f.label.split()[-1].upper(): f for f in main_figs if not f.label.startswith("Extended")}
 
     def emit_figures_mentioned(raw: str, section: str):
         if opts.figures != "inline":

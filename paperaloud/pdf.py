@@ -1567,11 +1567,18 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                      for r in page_regions.get(l.page) or []))):     # sits right under a drawing
             flush_para()
             label = m.group(1).upper()
+            # "Extended Data Fig. 3" and "Supplementary Figure 3" are not Figure 3.
+            prefix = text[:m.start(1)].lower()
+            if "extended" in prefix:
+                key = "Extended Data Figure " + label
+            elif "supplement" in prefix or "appendix" in prefix:
+                key = "Figure " + (label if label.startswith("S") else "S" + label)
+            else:
+                key = "Figure " + label
             cap_lines = _gather_caption(l, by_page, consumed, body, heights, line_gap)
-            cap_page.setdefault("Figure " + label, (l.page, l.top))
+            cap_page.setdefault(key, (l.page, l.top))
             ctext = _join_lines([x.text.strip() for x in cap_lines], vocab)
             ctext = CAPTION_RE.sub("", ctext, count=1).strip(" .:|")
-            key = "Figure " + label
             if key not in figures or len(ctext) > len(figures[key].caption):
                 ftitle = re.split(r"(?<=[a-z0-9)])\.\s", ctext, maxsplit=1)[0]
                 figures[key] = Figure(label=key, caption=ctext, title=ftitle if len(ftitle) < 200 else "")
@@ -2024,6 +2031,6 @@ def _prune_subsections(sec: Section) -> None:
 
 def _fig_sort_key(f: Figure):
     num = f.label.split()[-1]
-    supp = num.upper().startswith("S")
+    supp = 2 if f.label.startswith("Extended") else int(num.upper().startswith("S"))
     digits = re.sub(r"\D", "", num) or "0"
     return (supp, int(digits), num)
