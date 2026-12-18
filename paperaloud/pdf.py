@@ -1619,6 +1619,13 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
 
         level = 1 if keyword_head else (
             _looks_like_heading(l, body, last, nxt) if new_block or l.bold else 0)
+        if level and not keyword_head and len(l.words) <= 7 and any(
+                0 <= r[1] - l.bottom < 30 and l.x0 >= r[0] - 5 and l.x1 <= r[2] + 5
+                for r in page_regions.get(l.page) or []) and \
+                not (nxt is not None and nxt.page == l.page and 0 <= nxt.top - l.bottom < 1.5 * l.height
+                     and len(nxt.words) >= 6):
+            last = l
+            continue               # a panel title sitting on top of a drawing
         if level and not keyword_head and l.bold_prefix and not l.bold and \
                 len(text) - len(l.bold_prefix) > 3:
             level = 0              # a run-in heading with text after it; handled below
