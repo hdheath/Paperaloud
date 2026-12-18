@@ -1516,6 +1516,16 @@ def _rejoin_split_paragraphs(sections: list[Section]) -> None:
                 texts[j] = joined
                 removed.add(i)
                 break
+    # A paragraph that stops mid-sentence is continued by the next one in the same
+    # section, even when that begins with a capital (a gene name, a number).
+    for i in range(len(flat) - 1):
+        if i in removed or (i + 1) in removed or flat[i][0] is not flat[i + 1][0]:
+            continue
+        a, b = texts[i], texts[i + 1]
+        if len(a.split()) > 12 and not _ENDS.search(a) and re.search(r"[a-z0-9,]$|[A-Z0-9]$", a) \
+                and len(b.split()) > 3:
+            texts[i + 1] = (a[:-1] + b) if a.endswith("-") and b[:1].islower() else (a + " " + b)
+            removed.add(i)
     # Write the results back.
     by_sec: dict[int, list[str]] = defaultdict(list)
     order: dict[int, Section] = {}

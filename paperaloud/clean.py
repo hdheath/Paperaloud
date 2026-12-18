@@ -188,6 +188,8 @@ _GREEK = {"α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "ε": "epsi
 
 _DEBRIS = [
     (re.compile(r"\(\s*(?:refs?|REFS?|ReFS?)\.?\s*[\d,\u2013\s-]*\)", re.I), ""),   # "(Ref. 70)"
+    (re.compile(r"\s?\(\s*(?:reviewed\s+in|see(?:\s+also)?|e\.g\.,?|for\s+(?:a\s+)?reviews?,?\s+see|"
+                r"as\s+in|and|refs?\.?)\s*[,;]?\s*\)", re.I), ""),
     (re.compile(r"\(\s*[,;\s]*\)"), ""),          # empty parens left after removal
     (re.compile(r"\[\s*[,;\s]*\]"), ""),
     (re.compile(r"\(\s*[;,]\s*"), "("),
