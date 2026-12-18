@@ -63,7 +63,9 @@ BOLD_RE = re.compile(r"bold|black|heavy|semibold|demi|-b$|\.b$|,b$|medi|cmbx|cmb
 
 MAJOR_WORDS = (
     "abstract", "summary", "introduction", "background", "results", "discussion",
-    "references and notes", "reference", "data access", "accession numbers", "data deposition", "material and methods", "materials & methods",
+    "references and notes", "reference", "quantification and statistical analysis",
+    "experimental model and subject details", "experimental model and study participant details",
+    "key resources table", "data access", "accession numbers", "data deposition", "material and methods", "materials & methods",
     "methods summary", "online content", "supplemental information", "supplementary materials",
     "supplementary material", "conflict of interest", "conflicts of interest", "author information",
     "additional information", "reporting summary", "data and code availability", "data and materials availability",
@@ -183,6 +185,28 @@ def _group_lines(page_no, words, tol=2.5) -> list[Line]:
                 break
         if not placed:
             rows.append([w])
+    # A raised glyph (a ligature in another font) can start a row before the word to its
+    # left has been seen; join rows that turn out to be one line.
+    merged_rows: list[list] = []
+    for row in rows:
+        target = None
+        for other in merged_rows[-4:]:
+            ot, ob = min(w["top"] for w in other), max(w["bottom"] for w in other)
+            rt, rb = min(w["top"] for w in row), max(w["bottom"] for w in row)
+            overlap = min(ob, rb) - max(ot, rt)
+            if overlap <= 0.6 * min(ob - ot, rb - rt) or abs(other[0]["size"] - row[0]["size"]) >= 1.0:
+                continue
+            ox0, ox1 = min(w["x0"] for w in other), max(w["x1"] for w in other)
+            rx0, rx1 = min(w["x0"] for w in row), max(w["x1"] for w in row)
+            gap = max(rx0 - ox1, ox0 - rx1)
+            if -0.5 < gap < 0.8 * row[0]["size"]:
+                target = other
+                break
+        if target is not None:
+            target.extend(row)
+        else:
+            merged_rows.append(row)
+    rows = merged_rows
     rows = _attach_scripts(rows)
     out = []
     for row in rows:
@@ -1848,10 +1872,11 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         _prune_subsections(s)
 
     if paper.title:
-        paper.title = _mend_breaks(paper.title, vocab)
+        paper.title = _mend_breaks(_fix_ligatures(paper.title), vocab)
+        paper.title = re.sub(r"\b([35]) ?[’'] ?(?=UTR|untranslated|end\b)", r"\1′ ", paper.title)
 
     def polish(sec):
-        t = _mend_breaks(_fix_primes(sec.title).strip(), vocab)
+        t = _mend_breaks(_fix_ligatures(_fix_primes(sec.title)).strip(), vocab)
         if re.match(r"[a-z]{3,}\b", t) and not re.match(r"[a-z]+[A-Z0-9]", t.split()[0]):
             t = t[0].upper() + t[1:]            # "acknowledgements" set in small caps
         sec.title = t
@@ -1862,9 +1887,20 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     # "Results" printed in the same style as its own subheadings: the headings that
     # follow an empty Results (up to the next standard section) belong to it.
     nested: list[Section] = []
+    seen_results = False
     for s in paper.sections:
+        seen_results = seen_results or s.kind in ("results", "discussion", "conclusion")
         host = nested[-1] if nested else None
-        if host is not None and s.kind == "other" and host.kind in ("results", "methods") \
+        if host is not None and s.kind == "other" and host.kind == "methods" and seen_results:
+            # Untitled-kind headings after Methods (reagents, protocols) are methods too.
+            s.kind = "methods"
+            for sub in s.subsections:
+                sub.kind = "methods"
+            if host.title.lower().strip() in MAJOR_WORDS and not s.subsections:
+                host.subsections.append(s)
+            else:
+                nested.append(s)
+        elif host is not None and s.kind == "other" and host.kind in ("results", "methods") \
                 and not host.paragraphs and not s.subsections \
                 and all(sub.kind == host.kind and not sub.subsections for sub in host.subsections) \
                 and getattr(host, "_adopting", not host.subsections):
