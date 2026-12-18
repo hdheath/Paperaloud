@@ -995,8 +995,11 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
             side = [l for l in page_lines if id(l) not in consumed and size_ok(l) and l.x0 > x1 + 4
                     and start.top - 2 <= l.top <= start.top + 2.5 * csize and len(l.words) >= 3
                     and not CAPTION_RE.match(l.text.strip()) and not TABLE_RE.match(l.text.strip())]
-            if side and last.page == start.page:
-                first = min(side, key=lambda l: (l.x0, l.top))
+            first = min(side, key=lambda l: (l.x0, l.top)) if side else None
+            # The two halves of a legend are equally wide; a glossary or note beside it is not.
+            if first is not None and last.page == start.page and \
+                    0.7 * (x1 - x0) <= first.x1 - first.x0 <= 1.3 * (x1 - x0) and \
+                    first.x0 - x1 < 0.25 * (x1 - x0):
                 best = ((2, first.top, first.x0), first)
                 jumped = True
                 x0, x1 = first.x0, first.x1
