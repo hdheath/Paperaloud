@@ -26,6 +26,7 @@ import logging
 import os
 
 import pdfplumber
+from pdfplumber.utils import extract_words as _pdf_extract_words
 
 logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
@@ -343,6 +344,36 @@ def _order_page_gutters(page_no, words, width, body_size, doc_gutters=None) -> l
     return ordered
 
 
+def _turn_box(box, direction: str, W: float, H: float):
+    """Map a box on a sideways page into upright reading coordinates."""
+    x0, t, x1, b = box
+    if direction == "ccw":            # text runs up the page
+        return (H - b, x0, H - t, x1)
+    return (t, W - x1, b, W - x0)     # text runs down the page
+
+
+def _sideways_chars(page):
+    """If most text on the page is rotated 90 degrees, return it turned upright."""
+    chars = page.chars
+    if len(chars) < 40:
+        return None
+    side = [c for c in chars if not c.get("upright", True)]
+    if len(side) < 0.6 * len(chars):
+        return None
+    ccw = sum(1 for c in side if c.get("matrix") and c["matrix"][1] > 0)
+    direction = "ccw" if ccw >= len(side) / 2 else "cw"
+    W, H = float(page.width), float(page.height)
+    out = []
+    for c in side:
+        x0, t, x1, b = _turn_box((c["x0"], c["top"], c["x1"], c["bottom"]), direction, W, H)
+        d = dict(c)
+        size = round(b - t, 2)        # the type size is the box's extent across the line
+        d.update(size=size, x0=x0, x1=x1, top=t, bottom=b, doctop=t, upright=True,
+                 width=x1 - x0, height=b - t, matrix=(size, 0.0, 0.0, size, x0, H - b))
+        out.append(d)
+    return out, direction
+
+
 def _figure_regions(page) -> list[tuple]:
     """Find areas of a page that are drawings (vector figures or images).
 
@@ -542,7 +573,8 @@ def _fix_primes(text: str) -> str:
     return _PRIME_FIX.sub(r"\1′ ", text)
 
 
-def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heights: dict) -> list[Line]:
+def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heights: dict,
+                    line_gap: float = 3.0) -> list[Line]:
     """Collect the lines of a figure legend by position, not reading order.
 
     Starting from the "Figure N." line, repeatedly take the nearest line just
@@ -559,7 +591,6 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
     consumed.add(id(start))
     x0, x1 = start.x0, start.x1
     last = start
-    max_gap = 2.2 if small else 0.9
     while True:
         page_lines = by_page.get(last.page, [])
         best = None
@@ -567,7 +598,9 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
             if id(l) in consumed or not size_ok(l) or not l.text.strip():
                 continue
             same_row = abs(l.bottom - last.bottom) < 2.5 and l.x0 >= last.x1 - 1 and l.x0 - last.x1 < 40
-            below = -1 <= l.top - last.bottom < max_gap * max(l.height, 6) and \
+            reach = max(2.2 * max(l.height, 6), line_gap + 0.6 * csize) if small else \
+                max(0.9 * l.height, line_gap + 0.6 * csize)
+            below = -1 <= l.top - last.bottom < reach and \
                 min(l.x1, x1) - max(l.x0, x0) > 0
             if not (same_row or below):
                 continue
@@ -586,7 +619,10 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
         text = l.text.strip()
         if CAPTION_RE.match(text) or TABLE_RE.match(text):
             break
-        if not small and (l.bold or l.size > csize + 0.3) and len(l.words) <= 14:
+        low = text.lower().strip(" .:")
+        if low in MAJOR_WORDS or (
+                not small and (l.bold or l.size > csize + 0.3) and len(l.words) <= 14
+                and l.font != last.font and l.top - last.bottom > line_gap + 2):
             break                       # a heading in body-size type ends the legend
         got.append(l)
         consumed.add(id(l))
@@ -640,6 +676,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     paper = Paper(source_format="pdf")
     all_words, per_page, widths, heights = [], [], {}, {}
     page_regions: dict[int, list] = {}
+    rotated_pages: set[int] = set()
     cap_page: dict[str, int] = {}
     with pdfplumber.open(path) as pdf:
         meta = pdf.metadata or {}
@@ -647,9 +684,18 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         for i, page in enumerate(pages):
             try:
                 page = page.dedupe_chars(tolerance=1)
-                ws = page.extract_words(x_tolerance=X_TOL, y_tolerance=2,
-                                        extra_attrs=["fontname", "size"], use_text_flow=False)
                 regions = _figure_regions(page)
+                turned = _sideways_chars(page)
+                if turned:
+                    # A landscape page (usually a full-page figure with its legend).
+                    chars, direction = turned
+                    ws = _pdf_extract_words(chars, x_tolerance=X_TOL, y_tolerance=2,
+                                            extra_attrs=["fontname", "size"])
+                    regions = [_turn_box(r, direction, page.width, page.height) for r in regions]
+                    rotated_pages.add(i)
+                else:
+                    ws = page.extract_words(x_tolerance=X_TOL, y_tolerance=2,
+                                            extra_attrs=["fontname", "size"], use_text_flow=False)
                 page_regions[i] = regions
                 for w in ws:
                     w["fig"] = bool(regions) and _in_regions(w, regions)
@@ -662,7 +708,8 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             ws = [w for w in ws if w["text"].strip()]
             per_page.append(ws)
             all_words.extend(ws)
-            widths[i], heights[i] = page.width, page.height
+            widths[i], heights[i] = (page.height, page.width) if i in rotated_pages else \
+                (page.width, page.height)
     if not all_words:
         paper.warnings.append("No text layer found. This PDF may be a scan; run OCR first "
                               "(for example `ocrmypdf in.pdf out.pdf`).")
@@ -820,7 +867,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 (new_block or l.size < body - 0.3 or _is_bold(l.words[0]["fontname"])):
             flush_para()
             label = m.group(1).upper()
-            cap_lines = _gather_caption(l, by_page, consumed, body, heights)
+            cap_lines = _gather_caption(l, by_page, consumed, body, heights, line_gap)
             cap_page.setdefault("Figure " + label, (l.page, l.top))
             ctext = _join_lines([x.text.strip() for x in cap_lines], vocab)
             ctext = CAPTION_RE.sub("", ctext, count=1).strip(" .:|")
@@ -1010,7 +1057,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             pg, top = cap_page[f.label]
             f.page = pg
             regs = page_regions.get(pg) or []
-            if regs:
+            if regs and pg not in rotated_pages:
                 # Prefer drawings above the caption; otherwise take them all.
                 above = [r for r in regs if r[3] <= top + 5] or regs
                 f.bbox = [min(r[0] for r in above), min(r[1] for r in above),
