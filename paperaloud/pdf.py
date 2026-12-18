@@ -53,7 +53,7 @@ BOILERPLATE_RE = re.compile(
     r"originally published online|terms of service|permissions\s*$|view the article online|"
     r"^(?:reviews?|articles?|research|perspectives?|resource|letters?|reports?|analysis|primer|"
     r"feature|opinion|commentary|editorial|news\s*&\s*views|brief communication|leading edge|"
-    r"progress|minireview|mini-review|review article|research paper|original article|"
+    r"open|open access|progress|minireview|mini-review|review article|research paper|original article|"
     r"short report|technical report|methodology|software|correspondence)$|"
     r"biorxiv preprint|not certified by peer review|no reuse allowed",
     re.I)
@@ -650,6 +650,17 @@ def _mark_heading_fonts(lines: list[Line], all_words) -> None:
         if not l.bold and len(l.words) <= 16 and all(w["fontname"] in rare for w in l.words) \
                 and l.font in rare and chars[l.font] > 20:
             l.bold = True
+    # Run-in headings set in such a font: "Cell culture. HEK293 cells were ..."
+    for l in lines:
+        if l.bold or l.bold_prefix or len(l.words) < 3:
+            continue
+        k = 0
+        while k < len(l.words) and l.words[k]["fontname"] in rare:
+            k += 1
+        if 1 <= k <= 14 and k < len(l.words):
+            prefix = " ".join(w["text"] for w in l.words[:k])
+            if re.search(r"[.:]$", prefix) and chars[l.words[0]["fontname"]] > 20:
+                l.bold_prefix = prefix
     # Headings set in a colour (common in Cell Press and Trends journals).
     colour = Counter()
     for w in all_words:
@@ -838,8 +849,8 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
         if CAPTION_RE.match(text) or TABLE_RE.match(text):
             break
         low = text.lower().strip(" .:")
-        if not small and start.bold and not l.bold:
-            break                       # an all-bold legend ends where the bold ends
+        if not small and start.bold and not l.bold and l.top - last.bottom > line_gap + 1.5:
+            break                       # an all-bold legend followed, after a gap, by body text
         if low in MAJOR_WORDS or (
                 not small and (l.bold or l.size > csize + 0.3) and len(l.words) <= 14
                 and l.font != last.font and l.top - last.bottom > line_gap + 2):
@@ -1240,6 +1251,9 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
 
         level = 1 if keyword_head else (
             _looks_like_heading(l, body, last, nxt) if new_block or l.bold else 0)
+        if level and not keyword_head and l.bold_prefix and not l.bold and \
+                len(text) - len(l.bold_prefix) > 3:
+            level = 0              # a run-in heading with text after it; handled below
         if level and not keyword_head and l.page == first_page and (
                 (paper.authors and paper.authors[0].split()[-1] in text and len(text.split()) <= 14)
                 or (not sections and _looks_like_name(text))):
@@ -1298,8 +1312,25 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             last = l
             continue
 
+        # A run-in heading that wrapped: the first line was taken as a heading,
+        # and this line starts with the rest of it in the same bold font.
+        if l.bold_prefix and last is not None and last.kind == "heading" and cur_sub is not None \
+                and not cur_sub.paragraphs and not para and l.page == last.page \
+                and 0 <= l.top - last.bottom < 1.3 * l.height \
+                and (l.words[0]["fontname"] == last.words[0]["fontname"]
+                     or (_is_bold(l.words[0]["fontname"]) and _is_bold(last.words[0]["fontname"]))):
+            cur_sub.title = (cur_sub.title + " " + l.bold_prefix).strip(" .:")
+            rest = text[len(l.bold_prefix):].strip()
+            para = [rest] if rest else []
+            l.kind = "body"
+            last = l
+            continue
+
         # Run-in bold heading ("Polysome profiling. We measured ...").
-        if l.bold_prefix and new_block and cur is not None and cur.kind not in ("references", "abstract"):
+        after_head = last is not None and last.kind == "heading"
+        para_start = not para or bool(_ENDS.search(para[-1]))
+        if l.bold_prefix and (new_block or after_head or para_start) and cur is not None and l.run < 3 \
+                and cur.kind not in ("references", "abstract"):
             flush_para()
             title = l.bold_prefix.strip(" .:")
             cur_sub = Section(title=title, kind=cur.kind)
