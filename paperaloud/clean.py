@@ -253,6 +253,8 @@ def speechify(text: str) -> str:
 def tidy(text: str) -> str:
     # "Figure 2 c, d" (panel letters set in another font) -> "Figure 2c, d"
     text = re.sub(r"\b((?:Fig(?:ure)?s?\.?|Table)\s?S?\d+) ([a-hA-H])(?=\s?[,.;:)–-]|\s(?:and|to|or)\s)", r"\1\2", text)
+    text = re.sub(r"\(\s+(?=\S)", "(", text)
+    text = re.sub(r"(?<=\S)\s+\)", ")", text)
     for pat, rep in _DEBRIS:
         text = pat.sub(rep, text)
     text = text.strip()

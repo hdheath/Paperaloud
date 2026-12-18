@@ -865,6 +865,9 @@ def _looks_like_heading(l: Line, body: float, prev: Line | None, nxt: Line | Non
     if len(nxt.words) < 5 and not (nxt.bold and nxt.size >= body - 1) and not nxt.bold_prefix \
             and not (nxt.font == l.font and abs(nxt.size - l.size) < 0.3):
         return 0   # headings are followed by text; figure labels are followed by more labels
+    if len(nxt.words) < 5 and (nxt.size < l.size - 1.5 or re.match(r"[\d(\[]", nxt.text.strip())) \
+            and len(words) <= 4:
+        return 0   # a label on a figure, with more labels after it
     if sum(c.isalpha() for c in text) < 0.5 * len(text.replace(" ", "")):
         return 0   # equations, numbers
     if nxt is not None and nxt.size < body - 1.5 and nxt.size < l.size - 2:
@@ -1062,6 +1065,8 @@ def _fix_ligatures(text: str) -> str:
                 prev.lower() in _FUNCTION_WORDS:
             return f"{prev or ''}{sp}{lig}{nxt}"
         return f"{prev}{lig}{nxt}"
+    # A ligature right before a line-end hyphen: "ef fi - ciency", "signi fi - cant".
+    text = re.sub(r"(\b\w+)\s(ffi|ffl|fi|fl|ff)\s?-\s(?=[a-z])", r"\1\2", text)
     return _LIG.sub(fix, text)
 
 
@@ -1395,7 +1400,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     def same_style(a, b):
         return a.page == b.page and a.font == b.font and a.bold == b.bold and \
             a.color == b.color and abs(a.size - b.size) < 0.3 and \
-            0 <= b.top - a.bottom < 1.6 * max(a.height, 1) and a.col == b.col
+            -1.5 <= b.top - a.bottom < 1.6 * max(a.height, 1) and a.col == b.col
     i = 0
     while i < len(lines):
         j = i
@@ -1527,7 +1532,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 and not para and not target().paragraphs and not target().subsections \
                 and l.font == last.font and l.bold == last.bold and l.color == last.color \
                 and abs(l.size - last.size) < 0.3 and l.page == last.page \
-                and 0 <= l.top - last.bottom < 1.2 * l.height and len(target().title.split()) < 20 \
+                and -1.5 <= l.top - last.bottom < 1.2 * l.height and len(target().title.split()) < 20 \
                 and last.text.lower().strip(" .:") not in MAJOR_WORDS:
             t = target()
             t.title = _fix_primes(_join_title(t.title, text))
