@@ -23,19 +23,21 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 import logging
+import os
 
 import pdfplumber
 
 logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
+from .layout import xy_order
 from .model import Figure, Paper, Section, classify_heading
 
 _DEBUG = False
 X_TOL = 1.0          # word gap tolerance; the default (3) glues words together in many PDFs
 
 CAPTION_RE = re.compile(
-    r"^(?:Supplementary\s+|Extended\s+Data\s+|Appendix\s+)?(?:Figure|Fig\.?|FIGURE|FIG\.?)\s*"
-    r"(S?\d{1,2}[A-Za-z]?)(?:\s*[.:|]|\s+(?=[A-Z(])|\s*$)"
+    r"^(?:Supplementa(?:ry|l)\s+|Extended\s+Data\s+|Appendix\s+)?(?:Figure|Fig\.?|FIGURE|FIG\.?)\s*"
+    r"(S?\d{1,2})(?:\s*[.:|]|\s+(?=[A-Z(])|\s*$)"
 )
 TABLE_RE = re.compile(r"^(?:Supplementary\s+)?(?:Table|TABLE)\s+S?\d+\b")
 NUMBERED_HEADING_RE = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,2}\.?|[IVX]{1,4}\.)\s+[A-Z]")
@@ -203,7 +205,56 @@ def _rows(words, tol=2.5) -> list[list]:
     return rows
 
 
-def _order_page(page_no, words, width, body_size, doc_gutters=None) -> list[Line]:
+def _order_page(page_no, words, width, body_size, doc_gutters=None, regions=None) -> list[Line]:
+    """Words of one page -> lines in reading order."""
+    if os.environ.get("PAPERALOUD_LAYOUT") == "gutter":
+        return _order_page_gutters(page_no, words, width, body_size, doc_gutters)
+    regions = regions or []
+    normal, pseudo = [], []
+    if regions:
+        long_total = 0
+        per_region: dict[int, list] = defaultdict(list)
+        for w in words:
+            idx = next((k for k, (x0, t, x1, b) in enumerate(regions)
+                        if x0 <= (w["x0"] + w["x1"]) / 2 <= x1 and t <= (w["top"] + w["bottom"]) / 2 <= b), None)
+            if idx is None:
+                normal.append(w)
+            else:
+                per_region[idx].append(w)
+        for idx, ws in per_region.items():
+            lines = _group_lines(page_no, ws)
+            short = [l for l in lines if len(l.words) < 9]
+            long_ = [l for l in lines if len(l.words) >= 9]
+            n_long = sum(len(l.words) for l in long_)
+            if n_long > 0.4 * len(words):
+                normal.extend(ws)          # this "figure" is really a text frame
+                continue
+            for l in long_:
+                normal.extend(l.words)     # captions or text that sit inside the drawing's box
+            if short:
+                x0, t, x1, b = regions[idx]
+                pseudo.append({"x0": x0, "x1": x1, "top": t, "bottom": b, "pseudo": short})
+    else:
+        normal = list(words)
+    out: list[Line] = []
+    for k, leaf in enumerate(xy_order(normal + pseudo)):
+        items = []
+        plain = [w for w in leaf if "pseudo" not in w]
+        if plain:
+            items.extend(_group_lines(page_no, plain))
+        for w in leaf:
+            if "pseudo" in w:
+                for l in w["pseudo"]:
+                    l.fig = 1.0
+                    items.append(l)
+        for l in items:
+            l.col = k
+        items.sort(key=lambda l: (l.top, l.x0))
+        out.extend(items)
+    return out
+
+
+def _order_page_gutters(page_no, words, width, body_size, doc_gutters=None) -> list[Line]:
     sizes = Counter()
     for w in words:
         sizes[round(w["size"] * 2) / 2] += len(w["text"])
@@ -359,12 +410,23 @@ def _in_regions(w, regions) -> bool:
 
 def _strip_line_numbers(lines: list[Line], paper: Paper) -> list[Line]:
     """Remove manuscript line numbers (common in bioRxiv preprints)."""
-    starts = [l for l in lines if len(l.words) > 1 and re.fullmatch(r"\d{1,4}", l.words[0]["text"])]
+    num = re.compile(r"\d{1,4}")
+    starts = [l for l in lines if len(l.words) > 1 and num.fullmatch(l.words[0]["text"])]
+    alone = [l for l in lines if len(l.words) == 1 and num.fullmatch(l.words[0]["text"])]
+    if len(alone) >= max(30, 0.2 * len(lines)):
+        # Numbers sit in their own margin column: drop them if they count upwards.
+        vals = [int(l.text) for l in alone]
+        rising = sum(1 for a, b in zip(vals, vals[1:]) if b == a + 1)
+        if rising > 0.6 * len(vals):
+            ids = {id(l) for l in alone}
+            lines = [l for l in lines if id(l) not in ids]
+            paper.warnings.append("Manuscript line numbers were detected and removed.")
+            return lines
     if len(starts) < 0.3 * len(lines) or len(starts) < 30:
         return lines
     out = []
     for l in lines:
-        if re.fullmatch(r"\d{1,4}", l.words[0]["text"]):
+        if num.fullmatch(l.words[0]["text"]):
             if len(l.words) == 1:
                 continue
             l.words = l.words[1:]
@@ -480,6 +542,61 @@ def _fix_primes(text: str) -> str:
     return _PRIME_FIX.sub(r"\1′ ", text)
 
 
+def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heights: dict) -> list[Line]:
+    """Collect the lines of a figure legend by position, not reading order.
+
+    Starting from the "Figure N." line, repeatedly take the nearest line just
+    below (or continuing on the same baseline) that overlaps the legend
+    horizontally and is set in the legend's type size.
+    """
+    csize = start.size
+    small = csize < body - 0.3
+
+    def size_ok(l):
+        return abs(l.size - csize) <= 0.4 or (small and l.size < body - 0.3 and abs(l.size - csize) <= 1.0)
+
+    got = [start]
+    consumed.add(id(start))
+    x0, x1 = start.x0, start.x1
+    last = start
+    max_gap = 2.2 if small else 0.9
+    while True:
+        page_lines = by_page.get(last.page, [])
+        best = None
+        for l in page_lines:
+            if id(l) in consumed or not size_ok(l) or not l.text.strip():
+                continue
+            same_row = abs(l.bottom - last.bottom) < 2.5 and l.x0 >= last.x1 - 1 and l.x0 - last.x1 < 40
+            below = -1 <= l.top - last.bottom < max_gap * max(l.height, 6) and \
+                min(l.x1, x1) - max(l.x0, x0) > 0
+            if not (same_row or below):
+                continue
+            key = (0 if same_row else 1, l.top, l.x0)
+            if best is None or key < best[0]:
+                best = (key, l)
+        if best is None and last.bottom > 0.8 * heights[last.page] and small:
+            # The legend may run on at the top of the next page.
+            nxt = [l for l in by_page.get(last.page + 1, []) if id(l) not in consumed and size_ok(l)
+                   and l.top < 0.25 * heights[l.page] and len(l.words) > 3]
+            if nxt:
+                best = (None, min(nxt, key=lambda l: (l.top, l.x0)))
+        if best is None:
+            break
+        l = best[1]
+        text = l.text.strip()
+        if CAPTION_RE.match(text) or TABLE_RE.match(text):
+            break
+        if not small and (l.bold or l.size > csize + 0.3) and len(l.words) <= 14:
+            break                       # a heading in body-size type ends the legend
+        got.append(l)
+        consumed.add(id(l))
+        x0, x1 = min(x0, l.x0), max(x1, l.x1)
+        last = l
+        if len(got) > 120:
+            break
+    return got
+
+
 def _readable(text: str) -> bool:
     """Reject fragments that are figure labels, table cells or equations."""
     words = text.split()
@@ -575,7 +692,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     lines: list[Line] = []
     for i, ws in enumerate(per_page):
         if ws:
-            lines.extend(_order_page(i, ws, widths[i], body, doc_gutters))
+            lines.extend(_order_page(i, ws, widths[i], body, doc_gutters, page_regions.get(i)))
     lines = _strip_running(lines, heights, len(per_page))
     lines = _strip_line_numbers(lines, paper)
     _mark_heading_fonts(lines, all_words)
@@ -665,7 +782,14 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 figures[key] = Figure(label=key, caption=text, title=title if len(title) < 200 else "")
         caption = None
 
+    consumed: set[int] = set()
+    by_page: dict[int, list[Line]] = defaultdict(list)
+    for l in lines:
+        by_page[l.page].append(l)
+
     for idx, l in enumerate(lines):
+        if id(l) in consumed:
+            continue          # already taken as part of a figure legend
         text = l.text.strip()
         if not text or (l.page, round(l.top)) in title_tops:
             last = l
@@ -691,37 +815,19 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             last = l
             continue
 
-        if caption:
-            label, cl, csize, cl_last = caption
-            if l.page == cl_last.page and l.bottom <= cl_last.top + 1 and \
-                    (l.size < body - 0.3 or len(l.words) < 6 or l.fig > 0.5):
-                continue      # figure text read out of order (above the caption); skip it
-            size_ok = abs(l.size - csize) <= 0.4 or \
-                (csize < body - 0.3 and l.size < body - 0.3 and abs(l.size - csize) <= 1.0)
-            same_flow = l.page == cl_last.page and size_ok and \
-                0 <= l.top - cl_last.bottom < 2.2 * max(l.height, 6) and \
-                (l.col == cl_last.col or l.col == -1 or cl_last.col == -1)
-            # A caption row that was split at the column gutter.
-            same_flow = same_flow or (l.page == cl_last.page and size_ok and l.col != cl_last.col
-                                      and abs(l.top - cl_last.top) < 2)
-            # A caption that runs onto the next page.
-            same_flow = same_flow or (l.page == cl_last.page + 1 and size_ok and
-                                      cl_last.bottom > 0.8 * heights[cl_last.page] and
-                                      l.top < 0.25 * heights[l.page] and l.size < body - 0.3)
-            if same_flow and not CAPTION_RE.match(text) and not (abs(csize - body) < 0.4 and new_block
-                                                                 and _looks_like_heading(l, body, last, nxt)):
-                cl.append(text)
-                caption = (label, cl, csize, l)
-                last = l
-                continue
-            flush_caption()
-
         m = CAPTION_RE.match(text)
         if m and l.size <= body + 0.5 and \
                 (new_block or l.size < body - 0.3 or _is_bold(l.words[0]["fontname"])):
             flush_para()
-            caption = (m.group(1).upper() if m.group(1)[0] == "s" else m.group(1), [text], l.size, l)
-            cap_page.setdefault("Figure " + caption[0], (l.page, l.top))
+            label = m.group(1).upper()
+            cap_lines = _gather_caption(l, by_page, consumed, body, heights)
+            cap_page.setdefault("Figure " + label, (l.page, l.top))
+            ctext = _join_lines([x.text.strip() for x in cap_lines], vocab)
+            ctext = CAPTION_RE.sub("", ctext, count=1).strip(" .:|")
+            key = "Figure " + label
+            if key not in figures or len(ctext) > len(figures[key].caption):
+                ftitle = re.split(r"(?<=[a-z0-9)])\.\s", ctext, maxsplit=1)[0]
+                figures[key] = Figure(label=key, caption=ctext, title=ftitle if len(ftitle) < 200 else "")
             in_table = False
             last = l
             continue

@@ -73,13 +73,52 @@ def _is_cite_part(p: str) -> bool:
     return len(p) <= 120 and bool(re.search(r"[A-Z]", p)) and bool(_YEAR_END.search(p))
 
 
+_LEAD_REF = re.compile(rf"^(?:see\s+|also\s+|and\s+|e\.g\.,?\s*)*{_FIG_REF}\s*", re.I)
+_LOCATION = re.compile(
+    r"^(?:(?:the\s+)?(?:left|right|middle|center|top|bottom|upper|lower|first|second|third|last|"
+    r"inset|insets|panels?|lanes?|columns?|rows?|tracks?|bars?|red|blue|green|black|gray|grey|"
+    r"orange|purple|yellow|dashed|dotted|solid|line|lines|curve|curves|arrows?|arrowheads?|"
+    r"asterisks?|and|or|vs\.?|compare|\d+|[A-Za-z])\b[\s,;:–-]*)+$", re.I)
+
+
+def _strip_lead_ref(p: str) -> str | None:
+    """'Figure 4C, left panel' -> '' ; 'Figure 3a, P = 0.0007' -> 'P = 0.0007'; else None."""
+    m = _LEAD_REF.match(p)
+    if not m or not m.group(0).strip():
+        return None
+    end = m.end()
+    # Don't let "Figure 3a, P = 0.01" lose its P to the panel-letter pattern.
+    stat = re.search(r"[,\s]+([A-Za-z])\s*$", m.group(0))
+    if stat and re.match(r"\s*[=<>≤≥]", p[end:]):
+        end = m.start() + stat.start()
+    tail = p[end:]
+    if tail and not re.match(r"\s*[,;:]", tail) and not _LOCATION.match(tail.strip()) \
+            and not re.match(r"\s*(?:and\s+)?(?:discussed|described|shown|detailed|for)\b", tail):
+        return None          # the reference is part of a real sentence; keep it all
+    rest = tail.lstrip(" ,;:")
+    rest = re.sub(r"^(?:and\s+)?(?:discussed|described|shown|detailed)\s+(?:below|above|later)$", "", rest)
+    rest = re.sub(r"^for\s+(?:exact\s+values|details|more\s+details|examples?)$", "", rest)
+    if not rest or _LOCATION.match(rest) or re.fullmatch(r"[“\"'‘][^”\"'’]{0,40}[”\"'’]\s*\w*", rest):
+        return ""
+    return rest
+
+
 def _drop_parentheticals(text: str) -> str:
     """Remove citation and figure-pointer parts of each parenthetical; keep real content."""
     def fix(m):
         inner = m.group(1)
         parts = [p.strip() for p in re.split(r";|,(?=\s*(?:see\s)?(?:Fig|Figure|Table|Supp|Additional|Methods))", inner)]
-        keep = [p for p in parts if p and not _POINTER_PART.match(p) and not _is_cite_part(p)]
-        if len(keep) == len([p for p in parts if p]):
+        parts = [p for p in parts if p]
+        keep = []
+        for p in parts:
+            if _POINTER_PART.match(p) or _is_cite_part(p):
+                continue
+            rest = _strip_lead_ref(p)
+            if rest is None:
+                keep.append(p)
+            elif rest:
+                keep.append(rest)
+        if keep == parts:
             return m.group(0)
         return f" ({'; '.join(keep)})" if keep else ""
     return _PAREN.sub(fix, text)
@@ -127,7 +166,8 @@ _SPEECH = [
     (re.compile(r"(?<=\d)\s?%"), " percent"),
     (re.compile(r"\bp\s?<\s?"), "p less than "),
     (re.compile(r"\bP\s?<\s?"), "P less than "),
-    (re.compile(r"\bp\s?=\s?"), "p equals "),
+    (re.compile(r"\b[pP]\s?=\s?(?=[\d.])"), "P equals "),
+    (re.compile(r"\b[pP]\s?>\s?(?=[\d.])"), "P greater than "),
     (re.compile(r"(?<=\d)\s?[\u2013\u2014](?=\d)"), " to "),
     (re.compile(r"\bn\s?=\s?(?=\d)"), "n equals "),
     (re.compile(r"\bR\s?2\b|\bR\u00b2"), "R squared"),

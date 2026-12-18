@@ -70,6 +70,10 @@ def test_methods_option():
     ("from Friedman et al. We show", "From Friedman and colleagues. We show"),
     ("observed (Nott et al., 2003; 2004) here", "Observed here"),
     ("keep (three replicates; Figure 4) this", "Keep (three replicates) this"),
+    ("them (Figure 4C, left panel) x", "Them x"),
+    ("CNAs (Figure 3a, P = 0.0007) x", "CNAs (P equals 0.0007) x"),
+    ("keep (Figure 2 shows the opposite trend) x", "Keep (Figure 2 shows the opposite trend) x"),
+    ("nt (Figure 1E,F and discussed below) x", "Nt x"),
 ])
 def test_clean_cases(raw, expected):
     assert clean_for_listening(raw, numbered=True) == expected

@@ -1,0 +1,85 @@
+"""Run paperaloud over a folder of PDFs and print one health line per paper.
+
+    python scripts/check_corpus.py ~/Zotero/storage --out /tmp/listen
+
+Flags papers whose output probably needs a look: no standard sections,
+short figure legends, missing figure numbers, or leftover citation debris.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from paperaloud.pdf import parse_pdf  # noqa: E402
+from paperaloud.render import build_script, to_text  # noqa: E402
+
+DEBRIS = {
+    "citations": r"\((?:[^()]{0,60})(?:19|20)\d\d[a-z]?\)|\[\d+(?:[,–-]\d+)*\]|\bet al\b",
+    "fig pointers": r"\((?:Fig|Supplementa|Extended Data)[^)]{0,60}\)",
+    "page debris": r"\(cid|©|Downloaded from|www\.|\bdoi\b|https?:",
+    "glued words": r"\b[a-z]{24,}\b",
+}
+
+
+def check(path: Path, outdir: Path | None):
+    t = time.time()
+    p = parse_pdf(str(path))
+    text = to_text(build_script(p))
+    if outdir:
+        (outdir / (path.stem + ".listen.txt")).write_text(text, encoding="utf-8")
+    kinds = [s.kind for s in p.sections]
+    issues = []
+    if not p.title:
+        issues.append("no title")
+    if not p.abstract:
+        issues.append("no abstract")
+    if not ({"introduction", "results", "discussion"} & set(kinds)):
+        issues.append("no standard sections")
+    nums = sorted(int(re.sub(r"\D", "", f.label) or 0) for f in p.figures if "S" not in f.label.split()[-1])
+    if nums and nums != list(range(1, nums[-1] + 1)):
+        missing = sorted(set(range(1, nums[-1] + 1)) - set(nums))
+        issues.append(f"missing figure(s) {missing}")
+    short = [f.label.split()[-1] for f in p.figures if len(f.caption.split()) < 15]
+    if short:
+        issues.append(f"short legend(s) {short}")
+    words = len(text.split())
+    for name, pat in DEBRIS.items():
+        n = len(re.findall(pat, text))
+        if n > max(3, words / 1500):
+            issues.append(f"{name} x{n}")
+    tiny = sum(1 for s in p.sections for x in s.walk() if len(x.title.split()) <= 2
+               and x.kind == "other" and len(x.all_text().split()) < 60)
+    if tiny > 2:
+        issues.append(f"{tiny} stray headings")
+    return p, words, issues, time.time() - t
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("folder")
+    ap.add_argument("--out", default=None, help="also write .listen.txt files here")
+    a = ap.parse_args()
+    outdir = Path(a.out) if a.out else None
+    if outdir:
+        outdir.mkdir(parents=True, exist_ok=True)
+    pdfs = sorted(Path(a.folder).expanduser().rglob("*.pdf"))
+    ok = 0
+    for f in pdfs:
+        try:
+            p, words, issues, dt = check(f, outdir)
+        except Exception as e:  # report and keep going
+            print(f"CRASH {f.name[:50]:50} {type(e).__name__}: {e}")
+            continue
+        ok += not issues
+        mark = "ok   " if not issues else "CHECK"
+        print(f"{mark} {f.name[:42]:42} {len(p.sections):2d} sec {len(p.figures):2d} fig "
+              f"{words:6,d} w {dt:4.1f}s  {'; '.join(issues)}", flush=True)
+    print(f"\n{ok}/{len(pdfs)} papers with no flags")
+
+
+if __name__ == "__main__":
+    main()
