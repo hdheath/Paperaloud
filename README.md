@@ -92,6 +92,25 @@ A PDF only has characters at positions, so `paperaloud/pdf.py` rebuilds the stru
 
 16 PDFs with different layouts: Cell, eLife, EMBO Journal, Genome Biology, Genome Research, PNAS, PLoS One, Nature Reviews Genetics, Science, a KDD conference paper, a bioRxiv preprint with line numbers, and two UCSC thesis proposals. For each paper, `--outline` should show the right sections, and figure legends should be complete. The weakest cases are review articles with heavy, text-laden figures (Nature Reviews, Science reviews). There, some figure text still gets through and section detection is coarser. Check `--outline`, and prefer JATS for those.
 
+| Paper | Sections found | Figures | Words read | Notes |
+|---|---|---|---|---|
+| Thesis proposal A | introduction | 4 | 6,566 | good |
+| Thesis proposal B | introduction | 7 | 6,242 | good |
+| Arava et al. 2003 | introduction, methods, results, discussion | 3 | 4,675 | good |
+| Brooks et al. 2014 | introduction, results, discussion, methods | 5 | 3,637 | good |
+| Chen Guestrin 2016 | introduction, conclusion | 11 | 6,874 | good |
+| Floor Doudna 2016 | introduction, digest, results, discussion, methods | 7 | 6,283 | good |
+| Gruber Zavolan 2019 | — | 5 | 6,608 | no standard headings (review layout); 1 legend(s) incomplete |
+| Hinnebusch et al. 2016 | — | 1 | 2,621 | no standard headings (review layout) |
+| Johnstone et al. 2016 | introduction, results, discussion, methods | 6 | 6,522 | 2 legend(s) incomplete |
+| Love et al. 2014 | introduction, results, conclusion, methods | 9 | 8,237 | good |
+| Mayr Bartel 2009 | introduction, results, discussion | 5 | 6,219 | good |
+| Ritter et al. 2024 | introduction, results, discussion, methods | 5 | 5,951 | good |
+| Roach et al. 2020 | introduction, results, discussion, methods | 5 | 6,743 | good |
+| Spies et al. 2013 | introduction, results, discussion, methods | 3 | 7,640 | good |
+| Tang et al. 2024 | introduction, results, discussion, methods | 4 | 4,907 | good |
+| Zhao et al. 2017 | introduction, results, discussion, methods | 5 | 4,176 | good |
+
 ## Limitations
 
 - Scanned PDFs with no text layer need OCR first (`ocrmypdf in.pdf out.pdf`).

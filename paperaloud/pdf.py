@@ -877,11 +877,26 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     paper.sections = [s for s in paper.sections
                       if s.subsections or sum(len(p.split()) for p in s.paragraphs) >= 15
                       or (s.paragraphs and s.kind in ("references", "acknowledgments"))]
-    first_known = next((i for i, s in enumerate(paper.sections) if s.kind != "other"), None)
-    if first_known:
-        lead = paper.sections[:first_known]
-        if sum(len(x.all_text().split()) for x in lead) < 250:
-            paper.sections = paper.sections[first_known:]
+    # Many journals (Genome Research, PNAS, Nature) print the introduction without a heading.
+    # Collect text that comes before the first recognised section and call it the Introduction.
+    first_known = next((i for i, s in enumerate(paper.sections) if s.kind != "other"),
+                       len(paper.sections))
+    lead = paper.sections[:first_known]
+    has_intro = any(s.kind == "introduction" for s in paper.sections)
+    pool = [p for p in front[0]]
+    for x in lead:
+        for sec in x.walk():
+            pool.extend(sec.paragraphs)
+    abstract_core = re.sub(r"^(abstract|summary)[\s.:]+", "", paper.abstract, flags=re.I)[:200]
+    intro = [p for p in pool if len(p.split()) >= 25 and not _front_matter_junk(p)
+             and abstract_core[:120] not in p and p[:120] not in paper.abstract]
+    if not has_intro and sum(len(p.split()) for p in intro) >= 120 and first_known < len(paper.sections):
+        paper.sections = [Section(title="Introduction", kind="introduction", paragraphs=intro)] + \
+            paper.sections[first_known:]
+        paper.warnings.append("The introduction had no heading; text before the first section "
+                              "is shown as 'Introduction'.")
+    elif lead and sum(len(x.all_text().split()) for x in lead) < 250:
+        paper.sections = paper.sections[first_known:]
     paper.abstract = re.sub(r"^(abstract|summary)[\s.:]+", "", paper.abstract, flags=re.I)
     paper.figures = sorted(figures.values(), key=_fig_sort_key)
     for f in paper.figures:
@@ -902,6 +917,18 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     if paper.sections and not any(s.kind == "references" for s in paper.sections):
         paper.warnings.append("No References section found; citations may remain in the text.")
     return paper
+
+
+_JUNK_RE = re.compile(
+    r"\b(?:University|Department|Institute|Laboratory of|School of|Hospital|Center for|Centre for|"
+    r"Correspond|E-?mail|These authors contributed|equal contribution|Present address|ORCID|"
+    r"Received|Accepted|Published online|Keywords|Edited by|Reviewed by|Article history)\b|@", re.I)
+
+
+def _front_matter_junk(p: str) -> bool:
+    """Affiliations, author lists and article metadata that sit above the introduction."""
+    hits = len(_JUNK_RE.findall(p))
+    return hits >= 2 or (hits == 1 and len(p.split()) < 60)
 
 
 def _prune_subsections(sec: Section) -> None:
