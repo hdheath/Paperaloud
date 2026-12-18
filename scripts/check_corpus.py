@@ -43,7 +43,9 @@ def check(path: Path, outdir: Path | None):
     if nums and nums != list(range(1, nums[-1] + 1)):
         missing = sorted(set(range(1, nums[-1] + 1)) - set(nums))
         issues.append(f"missing figure(s) {missing}")
-    short = [f.label.split()[-1] for f in p.figures if len(f.caption.split()) < 8]
+    short = [f.label.split()[-1] for f in p.figures if 0 < len(f.caption.split()) < 8]
+    if p.figures and not any(f.caption for f in p.figures):
+        issues.append("figures have no legends in this PDF")
     if short:
         issues.append(f"short legend(s) {short}")
     words = len(text.split())

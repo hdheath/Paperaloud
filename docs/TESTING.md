@@ -56,3 +56,12 @@ What the columns mean:
 | Zhao et al. 2017 | 7 (introduction, results, discussion, methods) | 5 | 4,164 | 4% | none |
 
 40/40 papers with no flags.
+
+## Later rounds
+
+After the 40 papers above, the parser was run on papers it had not been tuned on.
+
+- **Second set (45 papers).** First run: 35 with no flags. After fixes: 44. The one left is a legend that really is one sentence long.
+- **Third set (23 papers, held out).** First run: 20 with no flags. The three flagged: a tool paper with leftover figure pointers, a 2010 paper with one figure legend not found, and a Word-style preprint whose title was not found (since fixed; its figures have no legends in the PDF).
+
+Problems the flags did not catch on first run, found by reading the outlines: a Nature article with no figures detected and a short Nature letter with a body sentence taken as a heading. Both came from the main text size being misjudged when small print outweighs it, and both are fixed. Expect similar surprises on layouts not listed here; `--outline` is the quick way to see them.

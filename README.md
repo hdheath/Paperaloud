@@ -92,18 +92,30 @@ A PDF only has characters at positions, so `paperaloud/pdf.py` rebuilds the stru
 
 1. **Reading order** (`layout.py`). Each page is cut into horizontal strips, strips that share a column gutter are grouped, and each group is split at the gutter and handled again (a recursive XY-cut). This copes with layouts that change partway down a page: two columns under a full-width abstract, a narrow text column beside a wide figure, three columns, margin notes. Sideways (landscape) pages are turned upright first.
 2. **Figures.** Drawings are found as clusters of vector shapes or images, and treated as solid blocks so axis labels can't confuse the layout. Labels inside them are dropped. Boxed text (an abstract in a frame) is recognised as text.
-3. **Legends.** A legend starts at a line like `Figure 3.` / `Fig. 2 |` / `Figure 8:` and is collected by position: the nearest lines below in the legend's type size, across column and page breaks.
+3. **Legends.** A legend starts at a line like `Figure 3.` / `Fig. 2 |` / `Figure 8:` and is collected by position: the nearest lines below in the legend's type size, across column and page breaks. A legend whose title and body are set in different sizes is kept together. In manuscripts that put each figure on its own page labelled only "Figure 3", the page is still picked up so the picture appears in the reader, with or without a legend.
 4. **Small type.** Superscript citation numbers are removed. Subscripts and exponents are glued back onto their word (`tRNAi`, `10^5`). Words set in small capitals stay in the line.
 5. **Page furniture.** Running headers and footers, page numbers, manuscript line numbers, publisher cover sheets, tables of contents, licence lines and banner words ("REVIEWS", "OPEN") are dropped.
-6. **Headings.** Found by known names (Abstract, Results, STAR Methods…), type size, bold or rarely used fonts, and text colour. Run-in headings ("**Cell culture.** HEK293 cells…") are split off, including ones that wrap onto two lines. In reviews, which have no standard headings, the largest repeated heading style marks the top-level sections.
-7. **Paragraphs.** Lines are joined with hyphenation repaired from the paper's own vocabulary, ligatures rejoined (`speci fi c` → `specific`), and drop capitals put back. Paragraphs cut by a page break, figure or box are stitched together.
-8. **Details.** Title, abstract, DOI, journal and year come from the page and the PDF's metadata.
+6. **Type sizes.** The main text size is the largest size that is still very common, so long methods and reference sections in small print don't get mistaken for the body. Inside Methods, References and the sections after them, lines are judged against the small-print size instead.
+7. **Headings.** Found by known names (Abstract, Results, STAR Methods…), type size, bold or rarely used fonts, and text colour. Run-in headings ("**Cell culture.** HEK293 cells…") are split off, including ones that wrap onto two lines. In reviews, which have no standard headings, the largest repeated heading style marks the top-level sections.
+8. **Paragraphs.** Lines are joined with hyphenation repaired from the paper's own vocabulary, ligatures rejoined (`speci fi c` → `specific`), and drop capitals put back. Paragraphs cut by a page break, figure or box are stitched together.
+9. **Details.** Title, abstract, DOI, journal and year come from the page and the PDF's metadata. For Word-style preprints the title is the first block on page 1 above the author list, and junk metadata authors ("Administrator") are ignored.
 
 Pages are read in parallel, so a figure-heavy paper takes a few seconds on a laptop.
 
 ### Tested on
 
-40 PDFs with different layouts: Cell, eLife, EMBO Journal, Genome Biology, Genome Research, PNAS, PLoS One, Nature Methods, Nature Communications, Nature Reviews (Genetics, MCB), Science, Trends, Oncogene, NAR Cancer, JNCI, Scientific Reports, BMC Genomics, a KDD conference paper, bioRxiv preprints, and two UCSC thesis proposals. Per-paper results are in [docs/TESTING.md](docs/TESTING.md).
+108 PDFs from one working reference library, in three rounds:
+
+| Round | Papers | No flags from the checker |
+|---|---|---|
+| Tuning set (the parser was developed against these) | 40 | 40 |
+| Second set, first run before any fixes | 45 | 35 (78%) |
+| Second set, after fixes | 45 | 44 |
+| Third set, first run before any fixes (true held-out) | 23 | 20 (87%) |
+
+The "first run" rows are the honest estimate of what to expect on a paper the parser has never seen: roughly four in five come out clean, and the rest usually have one visible problem (a missing legend, a title not found, headings in the wrong place). "No flags" means the automatic checks pass; it does not mean every paragraph is perfect. Around 5-10% of paragraphs in a typical two-column paper are still cut at a page or column break.
+
+Layouts covered: Cell, Molecular Cell, Cell Systems, eLife, EMBO Journal, Genome Biology, Genome Research, PNAS, PLoS One, Nature, Nature Methods, Nature Biotechnology, Nature Communications, Nature Reviews, Science, Trends, Oncogene, NAR, JNCI, Scientific Reports, BMC Genomics, Molecular Systems Biology, a KDD conference paper, NIH author manuscripts, bioRxiv preprints (typeset and Word-style), and two thesis proposals. Per-paper results for the tuning set are in [docs/TESTING.md](docs/TESTING.md).
 
 To check your own library:
 
@@ -119,6 +131,8 @@ It prints one line per paper and flags the ones worth a look (missing figure num
 - The reader page uses your browser's voices. On an iPhone, speech stops when the screen locks. For locked-screen listening, use `--audio` files or a read-aloud app with the `.listen.txt`.
 - Scanned PDFs with no text layer need OCR first (`ocrmypdf in.pdf out.pdf`).
 - Equations and tables are skipped, not read.
+- Large PDFs with very detailed vector figures are slow: one 47 MB paper took over three minutes.
+- Papers with no headings at all (short letters, one-page notes) come out as a single "Introduction".
 - Reviews with text-heavy figures are the hardest PDFs. Check `--outline`.
 - Claude's notes are explanations, not peer review. They're told to stay within the text and to say when they're inferring.
 
