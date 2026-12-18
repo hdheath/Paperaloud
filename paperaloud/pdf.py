@@ -1574,6 +1574,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     for l in lines:
         if l.size <= main_body - 0.9 and l.top > 0.72 * heights[l.page]:
             foot_words[(l.page, l.col)] += len(l.words)
+    small_zone = False
     for idx, l in enumerate(lines):
         body = main_body
         if id(l) in consumed:
@@ -1654,7 +1655,9 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             last = l
             continue
         if in_table:
-            if abs(l.size - body) < 0.4 and new_block and len(text.split()) > 6:
+            if (abs(l.size - body) < 0.4 or (small_zone and small_body and abs(l.size - small_body) < 0.4
+                                             and l.fig <= 0.5)) \
+                    and new_block and len(text.split()) > 6:
                 in_table = False
             else:
                 last = l
@@ -1662,9 +1665,14 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
 
         # Methods and the sections after them are often set in smaller type;
         # judge their lines against that size, not the main text's.
+        if cur is not None and cur.kind in ("methods", "references", "acknowledgments", "supplementary"):
+            small_zone = True
+        elif cur is not None and cur.kind in ("introduction", "results", "discussion", "conclusion",
+                                              "abstract", "digest"):
+            small_zone = False
+        # (an odd heading in between, such as a stray banner, does not end the small print)
         body = small_body if (small_body and cur is not None and l.size < main_body - 0.7 and
-                              cur.kind in ("methods", "references", "acknowledgments",
-                                           "supplementary")) else main_body
+                              small_zone) else main_body
         # A reference list with no heading (Nature letters): small print starting "1. Surname, A."
         if small_body and l.size <= main_body - 0.7 and cur is not None and \
                 not any(x.kind == "references" for x in sections) and \
@@ -1725,6 +1733,14 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                             "article", "letter", "report", "brief report", "short communication"):
             last = l
             continue               # the article-type banner ("METHOD"), not a section
+        if level and not keyword_head and len(text.split()) <= 3 and \
+                (l.top < 0.08 * heights[l.page] or l.bottom > 0.94 * heights[l.page]) and \
+                low in ("article", "articles", "review", "reviews", "review article", "research article",
+                        "research", "resource", "letter", "letters", "report", "reports", "analysis",
+                        "perspective", "perspectives", "brief communication", "technical report",
+                        "open access", "article in press", "method", "software", "short report"):
+            last = l
+            continue               # a running banner at the page edge ("ARTICLE"), on any page
         if level and not keyword_head and l.page == first_page and (
                 (paper.authors and paper.authors[0].split()[-1] in text and len(text.split()) <= 14)
                 or (not sections and _looks_like_name(text))):

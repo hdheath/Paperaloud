@@ -318,7 +318,7 @@ def clean_caption(caption: str, speech: bool = True) -> str:
     text = re.sub(r"(?:(?<=[.;]\s)|^)([A-Ha-h])\s*\|\s*", panel, text)                # a | ...
     # "A Illustration of ... B Descriptive statistics ...": bare capitals before a capitalised word,
     # accepted only when A and B are both there.
-    bare = r"(?:(?<=[.;)]\s)|^)([A-H])\s+(?=[A-Z][a-z])"
+    bare = r"(?:(?<=[.;)]\s)|^)([A-H]),?\s+(?=[A-Z][A-Za-z])"
     found = [m.group(1) for m in re.finditer(bare, text)]
     if "A" in found and "B" in found:
         text = re.sub(bare, panel, text)
