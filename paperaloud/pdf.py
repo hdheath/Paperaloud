@@ -63,6 +63,11 @@ BOLD_RE = re.compile(r"bold|black|heavy|semibold|demi|-b$|\.b$|,b$|medi|cmbx|cmb
 
 MAJOR_WORDS = (
     "abstract", "summary", "introduction", "background", "results", "discussion",
+    "references and notes", "reference", "material and methods", "materials & methods",
+    "methods summary", "online content", "supplemental information", "supplementary materials",
+    "supplementary material", "conflict of interest", "conflicts of interest", "author information",
+    "additional information", "reporting summary", "data and code availability", "data and materials availability",
+    "acknowledgment", "acknowledgement", "contributions", "ethics declarations", "star★methods", "star ★ methods",
     "conclusion", "conclusions", "methods", "materials and methods", "references",
     "acknowledgments", "acknowledgements", "experimental procedures", "star methods",
     "supplementary", "supporting information", "author contributions", "funding",
@@ -688,7 +693,37 @@ def _body_size(all_words) -> float:
     c = Counter()
     for w in all_words:
         c[round(w["size"] * 2) / 2] += len(w["text"])
-    return c.most_common(1)[0][0] if c else 10.0
+    if not c:
+        return 10.0
+    top, n = c.most_common(1)[0]
+    # References, methods and author lists in small type can outweigh the main
+    # text; the main text is the largest size that is still very common.
+    rivals = [s for s, k in c.items() if k >= 0.4 * n and top < s <= top + 3]
+    return max(rivals) if rivals else top
+
+
+def _mend_breaks(text: str, vocab: Counter) -> str:
+    """'long- read' -> 'long-read', 'carcino- genesis' -> 'carcinogenesis' in titles."""
+    def fix(m):
+        a, b = m.group(1), m.group(2)
+        if vocab[(a + b).lower()] > vocab[(a + "-" + b).lower()]:
+            return a + b
+        return a + "-" + b
+    return re.sub(r"\b([A-Za-z]{2,})- ([a-z]{2,})\b", fix, text)
+
+
+def _join_title(a: str, b: str) -> str:
+    """Join a heading that wraps onto a second line, mending a word split by a hyphen."""
+    return a + " " + b
+
+
+def _small_body_size(all_words, body: float) -> float | None:
+    """The type size of a paper's small-print sections (methods, references), if it has them."""
+    c = Counter()
+    for w in all_words:
+        c[round(w["size"] * 2) / 2] += len(w["text"])
+    small = [(k, s) for s, k in c.items() if s <= body - 1.0 and k >= 0.2 * c.get(body, 1)]
+    return max(small)[1] if small else None
 
 
 def _strip_running(lines: list[Line], heights: dict, n_pages: int) -> list[Line]:
@@ -1139,6 +1174,8 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             paper.warnings.append("Skipped a publisher cover page.")
 
     body = _body_size(all_words)
+    main_body = body
+    small_body = _small_body_size(all_words, body)
     vocab = Counter(w["text"].lower().strip(".,;:()[]") for w in all_words)
 
     gutter_sets = Counter()
@@ -1233,10 +1270,43 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                     paper.title = _fix_primes(text)
                     title_lines = block
                 break
+    byline = ""
+    if not paper.title:
+        # Plain manuscripts (preprints from Word): the title is simply the first
+        # thing on page 1, in ordinary type, with the author list right under it.
+        def namey(t):
+            parts = [re.sub(r"[\d*†‡§,\s]+$|^[\d*†‡§,\s]+", "", p) for p in re.split(r",| and | & ", t)]
+            parts = [p for p in parts if p]
+            return len(parts) >= 2 and sum(_looks_like_name(p) for p in parts) >= 0.6 * len(parts)
+        top = [l for l in sorted(p1, key=lambda l: l.top)
+               if l.size >= body - 1.5 and not BOILERPLATE_RE.search(l.text)
+               and not re.search(r"bioRxiv|medRxiv|peer review|license|preprint|doi\.org", l.text)]
+        for k, l in enumerate(top[:6]):
+            if len(l.words) < 3 or namey(l.text):
+                continue
+            block = [l]
+            for nx in top[k + 1:]:
+                if abs(nx.size - l.size) < 0.3 and nx.font == l.font and \
+                        nx.top - block[-1].bottom < 2.2 * l.height and not namey(nx.text):
+                    block.append(nx)
+                else:
+                    break
+            after = top[k + len(block)] if k + len(block) < len(top) else None
+            text = " ".join(x.text for x in block)
+            if after is not None and namey(after.text) and 4 <= len(text.split()) <= 45 and len(block) <= 4:
+                paper.title = _fix_ligatures(_fix_primes(text))
+                title_lines = block
+                byline = after.text
+            break
     if not paper.title and meta.get("Title") and len(str(meta["Title"])) > 15:
         paper.title = str(meta["Title"]).strip()
     if meta.get("Author"):
-        paper.authors = [a.strip() for a in re.split(r";|,| and ", str(meta["Author"])) if a.strip()]
+        paper.authors = [a.strip() for a in re.split(r";|,| and ", str(meta["Author"])) if a.strip()
+                         and not re.fullmatch(r"(?i)admin(?:istrator)?|user|owner|author|unknown|"
+                                              r"microsoft(?: office user)?|[a-z0-9_-]{1,3}|\W*", a.strip())]
+    if not paper.authors and byline:
+        paper.authors = [a for a in (re.sub(r"[\d*†‡§,\s]+$|^[\d*†‡§,\s]+", "", p)
+                                     for p in re.split(r",| and | & ", byline)) if a]
     early = " ".join(w["text"] for ws in per_page[:2] for w in ws)
     paper.doi = find_doi(meta, early)
     paper.journal, paper.year = journal_and_year(meta, " ".join(w["text"] for w in (per_page[first_page] if per_page else [])))
@@ -1311,7 +1381,8 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 front[-1].append(text)
             elif text and (t.kind == "references" or _readable(text) or resume):
                 t.paragraphs.append(text)
-                if t.kind != "references" and not re.search(r"[.!?:;)\]\"”’]$", text) \
+                if t.kind not in ("references", "acknowledgments", "supplementary") \
+                        and not re.search(r"[.!?:;)\]\"”’]$", text) \
                         and len(text.split()) > 12:
                     dangling[:] = [t, text, last.page if last else 0, cur, cur_sub,
                                    last.col if last else -1]
@@ -1342,6 +1413,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         by_page[l.page].append(l)
 
     for idx, l in enumerate(lines):
+        body = main_body
         if id(l) in consumed:
             continue          # already taken as part of a figure legend
         text = l.text.strip()
@@ -1379,7 +1451,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 and 0 <= l.top - last.bottom < 1.2 * l.height and len(target().title.split()) < 20 \
                 and last.text.lower().strip(" .:") not in MAJOR_WORDS:
             t = target()
-            t.title = _fix_primes(t.title + " " + text)
+            t.title = _fix_primes(_join_title(t.title, text))
             if t is cur and not cur_sub:
                 t.kind = classify_heading(t.title)
             l.kind = "heading"
@@ -1414,8 +1486,13 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 last = l
                 continue
 
+        # Methods and the sections after them are often set in smaller type;
+        # judge their lines against that size, not the main text's.
+        body = small_body if (small_body and cur is not None and l.size < main_body - 0.7 and
+                              cur.kind in ("methods", "references", "acknowledgments",
+                                           "supplementary")) else main_body
         low = re.sub(r"^[\dIVX.\s]+", "", text.lower()).strip(" .:")
-        keyword_head = low in MAJOR_WORDS and new_block and l.size >= body - 3 and \
+        keyword_head = low in MAJOR_WORDS and new_block and l.size >= main_body - 3 and \
             (l.bold or l.size >= body + 0.4 or text.isupper() or len(text.split()) <= 4)
 
         # Drop small text (in-figure labels, footnotes, table cells) and lone glyphs.
@@ -1475,17 +1552,20 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                     and l.top - last.bottom < l.height * 1.2 and target() is not None and not para \
                     and not target().paragraphs and not target().subsections and not keyword_head:
                 t = target()
-                t.title = t.title + " " + text
+                t.title = _join_title(t.title, text)
                 if t is cur and not cur_sub:
                     t.kind = classify_heading(t.title)
                 l.kind = "heading"
                 last = l
                 continue
             flush_para()
-            title = re.sub(r"^(?:\d{1,2}(?:\.\d{1,2}){0,2}\.?|[IVX]{1,4}\.)\s+", "", text).strip(" .:")
-            title = _fix_ligatures(_fix_hyphen_slips(_fix_primes(title), vocab))
-            if title.isupper() and title.lower() in MAJOR_WORDS:
-                title = title.capitalize()
+            title = _fix_primes(text)          # first, so "3 ′ UTR ..." is not read as section 3
+            title = re.sub(r"^(?:\d{1,2}(?:\.\d{1,2}){0,2}\.?|[IVX]{1,4}\.)\s+(?![′'’]|UTR|untranslated|end\b|prime)",
+                           "", title).strip(" .:")
+            title = _fix_ligatures(_fix_hyphen_slips(title, vocab))
+            if (title.isupper() and title.lower() in MAJOR_WORDS) or \
+                    len(re.findall(r"[a-z][A-Z]", title)) >= 2 and title.lower() in MAJOR_WORDS:
+                title = title.capitalize()      # also small caps that extract as "acKNOWleDGMeNts"
             kind = classify_heading(title)
             cur_size = head_size.get(id(cur), 0) if cur else 0
             if keyword_head or cur is None:
@@ -1562,6 +1642,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 open_end = col_top = False     # across a heading, only a lowercase start counts
             if dangling and new_block and (re.match(r"^[a-z(]", text) or open_end or col_top) \
                     and l.page - dangling[2] <= 1 \
+                    and not (cur is not None and cur.kind == "references") \
                     and not re.match(r"^(?:eLife|mRNA|miRNA|lncRNA|iPSC|e\.g\.)\b", text) \
                     and abs(l.size - body) < 0.6:
                 sec, prev_text, _, saved_cur, saved_sub, _ = dangling
@@ -1615,6 +1696,36 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     _rejoin_split_paragraphs(sections)
     for s in paper.sections:
         _prune_subsections(s)
+
+    if paper.title:
+        paper.title = _mend_breaks(paper.title, vocab)
+
+    def polish(sec):
+        t = _mend_breaks(_fix_primes(sec.title).strip(), vocab)
+        if re.match(r"[a-z]{3,}\b", t) and not re.match(r"[a-z]+[A-Z0-9]", t.split()[0]):
+            t = t[0].upper() + t[1:]            # "acknowledgements" set in small caps
+        sec.title = t
+        for sub in sec.subsections:
+            polish(sub)
+    for s in paper.sections:
+        polish(s)
+    # "Results" printed in the same style as its own subheadings: the headings that
+    # follow an empty Results (up to the next standard section) belong to it.
+    nested: list[Section] = []
+    for s in paper.sections:
+        host = nested[-1] if nested else None
+        if host is not None and s.kind == "other" and host.kind in ("results", "methods") \
+                and not host.paragraphs and not s.subsections \
+                and all(sub.kind == host.kind and not sub.subsections for sub in host.subsections) \
+                and getattr(host, "_adopting", not host.subsections):
+            host._adopting = True
+            s.kind = host.kind
+            host.subsections.append(s)
+        else:
+            nested.append(s)
+    for s in nested:
+        s.__dict__.pop("_adopting", None)
+    paper.sections = nested
     paper.sections = [s for s in paper.sections
                       if s.subsections or sum(len(p.split()) for p in s.paragraphs) >= 15
                       or (s.paragraphs and s.kind in ("references", "acknowledgments"))]
@@ -1649,6 +1760,23 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     elif lead and sum(len(x.all_text().split()) for x in lead) < 250:
         paper.sections = paper.sections[first_known:]
     paper.abstract = re.sub(r"^(?:(?:abstract|summary)\b)?[\s.:|]+", "", paper.abstract, flags=re.I)
+    # Manuscripts put each figure on a page of its own, labelled just "Figure 3",
+    # with the legends (if any) elsewhere in the text.
+    label_pages: dict[str, int] = {}
+    for pg, pl in by_page.items():
+        regs = page_regions.get(pg) or []
+        if not regs:
+            continue
+        for l in pl:
+            m = re.fullmatch(r"(?:Figure|Fig\.?|FIGURE)\s*(\d{1,2})\.?", l.text.strip())
+            if m and (l.top < 0.2 * heights[pg] or l.bottom > 0.85 * heights[pg]):
+                label_pages.setdefault("Figure " + m.group(1), pg)
+    for key, pg in label_pages.items():
+        if key not in figures:
+            figures[key] = Figure(label=key, caption="")
+            cap_page[key] = (pg, heights[pg])
+        elif not page_regions.get(cap_page.get(key, (None, 0))[0]):
+            cap_page[key] = (pg, heights[pg])
     paper.figures = sorted(figures.values(), key=_fig_sort_key)
     for f in paper.figures:
         if f.label in cap_page:

@@ -135,7 +135,8 @@ def to_text(sc: Script, opts: RenderOptions | None = None) -> str:
         elif b.kind == "subheading":
             out.append(f"{b.text}.")
         elif b.kind == "figure":
-            out.append(f"Figure description. {b.text}")
+            if b.text.strip() != (b.label or "").strip():      # nothing to read without a legend
+                out.append(f"Figure description. {b.text}")
         elif b.kind == "note":
             out.append(f"{opts.note_label}. {b.text} End of note.")
         else:
@@ -157,7 +158,7 @@ def to_markdown(sc: Script, opts: RenderOptions | None = None) -> str:
             out.append(f"### {b.text}")
         elif b.kind == "figure":
             label, _, rest = b.text.partition(". ")
-            out.append(f"> **{label}.** {rest}")
+            out.append(f"> **{label}.** {rest or '*(no legend found in this PDF)*'}")
         elif b.kind == "note":
             out.append(f"> 🤖 **{opts.note_label}** ({b.label}): {b.text}")
         else:

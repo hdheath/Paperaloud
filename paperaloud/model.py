@@ -38,6 +38,17 @@ def classify_heading(title: str) -> str:
         return "supplementary"           # a picture, not text to read
     if re.fullmatch(r"\s*(?:authors?|correspondence|lead contact|affiliations?)\s*", t):
         return "acknowledgments"
+    if re.fullmatch(r"\W*(?:\d+\.?\s+)?(?:reference|literature|notes and references)\W*", t):
+        return "references"
+    if re.search(r"methods?\s+summary|summary\s+of\s+methods|subject details|quantification and statistical", t):
+        return "methods"
+    if re.fullmatch(r"\W*(?:\d+\.?\s+)?(?:perspectives?|outlook|future (?:directions|perspectives|work)|"
+                    r"closing remarks|final remarks)\W*", t):
+        return "conclusion"
+    if re.search(r"online content|author information|additional information|reporting summary|"
+                 r"ethics declaration|^\W*contributions\W*$|availability|peer review|"
+                 r"supplementa(?:ry|l) materials?\W*$|publisher.s note|rights and permissions", t):
+        return "supplementary" if "supplement" in t else "acknowledgments"
     if re.search(r"summary|abstract", t) and words > 2:
         # "Summary and future directions" is a conclusion, not the abstract.
         if re.search(r"background", t):

@@ -223,12 +223,12 @@ def annotate(paper: Paper, client: Client, layers=ALL_LAYERS, level: str = "grad
 
     if "figures" in layers:
         for f in paper.figures:
-            if not f.caption:
-                continue
             context = _mentions(paper, f)
             img = figure_image(pdf_path, f) if (use_images and pdf_path) else None
+            if not f.caption and not img and not context:
+                continue                     # nothing to go on
             prompt = (f"{audience}\n\nPaper context:\n{digest}\n\n{f.label} legend:\n"
-                      f"{clean_caption(f.caption, speech=False)}\n\n"
+                      f"{clean_caption(f.caption, speech=False) or '(no legend in the PDF)'}\n\n"
                       f"What the text says about {f.label}:\n{context or '(not found)'}\n\n"
                       + ("The image of the figure is attached. " if img else "")
                       + "Describe this figure for someone who cannot see it, in 90 to 160 spoken words: "
