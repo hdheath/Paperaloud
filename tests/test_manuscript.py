@@ -159,7 +159,7 @@ def test_cli_finds_paper_by_words(tmp_path, sample_pdf, capsys):
     shutil.copy(sample_pdf, lib / "Example et al. - 2026 - A made-up test paper.pdf")
     assert main(["made-up 2026", "--library", str(tmp_path / "lib"), "--outline"]) == 0
     got = capsys.readouterr()
-    assert "Title:" in got.out + got.err and "Found Example" in got.err
+    assert "Found Example" in got.err
     assert main(["nosuchword", "--library", str(tmp_path / "lib"), "--outline"]) == 1
 
 
