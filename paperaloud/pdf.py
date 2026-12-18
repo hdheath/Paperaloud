@@ -48,6 +48,7 @@ BOILERPLATE_RE = re.compile(
     r"open access|research article|submit your next manuscript|check for updates|"
     r"creative commons|this article is licensed|reprints and permissions|"
     r"continued on next page|figure supplement is available|downloaded from|"
+    r"these authors contributed|contributed equally to this|^\W*corresponding authors?\b|^\W*present address|"
     r"^received:|^accepted:|^published:|^published online|^received \d|^accepted \d|^editor:|^copyright|^citation:|^competing interests:$|"
     r"access the most recent version|published by cold spring harbor|issn \d{4}-|"
     r"email alerting|this article cites \d+ articles|^©|^\(c\) \d{4}|all rights reserved|"
