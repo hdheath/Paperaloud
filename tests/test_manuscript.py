@@ -1,0 +1,136 @@
+"""Preprint-style manuscripts and small-print layouts (all content invented)."""
+from collections import Counter
+
+import pytest
+from reportlab.lib.pagesizes import letter
+from reportlab.pdfgen import canvas
+
+from paperaloud.clean import clean_caption
+from paperaloud.model import classify_heading
+from paperaloud.pdf import _body_size, _mend_breaks, _small_body_size, parse_pdf
+from paperaloud.render import RenderOptions, build_script, to_markdown, to_text
+
+W, H = letter
+FILLER = ("The reporter was measured in three replicate cultures and the signal rose with dose. "
+          "We then compared the two conditions across every gene in the panel and saw the same trend. ")
+
+
+def _lines(c, x, y, font, size, lines, leading=None):
+    c.setFont(font, size)
+    for t in lines:
+        c.drawString(x, y, t)
+        y -= leading or size * 1.6
+    return y
+
+
+def _wrap(c, text, font, size, width):
+    out, cur = [], ""
+    for w in text.split():
+        t = (cur + " " + w).strip()
+        if c.stringWidth(t, font, size) <= width:
+            cur = t
+        else:
+            out.append(cur)
+            cur = w
+    return out + [cur]
+
+
+@pytest.fixture(scope="module")
+def manuscript(tmp_path_factory):
+    path = str(tmp_path_factory.mktemp("ms") / "manuscript.pdf")
+    c = canvas.Canvas(path, pagesize=letter)
+    c.setAuthor("Administrator")
+    # Page 1: title in ordinary type, then the byline.
+    y = _lines(c, 72, H - 80, "Helvetica", 12, ["QUIETSEQ: a made-up tool for counting long-",
+                                               "read transcripts in test documents"])
+    y = _lines(c, 72, y - 10, "Helvetica", 11, ["Ada Example, Grace Sample, Alan Placeholder"])
+    _lines(c, 72, y - 10, "Helvetica", 11, ["Department of Examples, Test University, Nowhere."])
+    c.showPage()
+    # Page 2: headings all in one bold style.
+    y = H - 80
+    for head, n in [("Abstract", 3), ("Introduction", 4), ("Results", 0), ("A first finding about reporters", 3),
+                    ("A second finding about dose", 3), ("Discussion", 3)]:
+        y = _lines(c, 72, y, "Helvetica-Bold", 12, [head]) - 2
+        if n:
+            y = _lines(c, 72, y, "Helvetica", 11, _wrap(c, FILLER * n, "Helvetica", 11, W - 144), 14) - 12
+        if y < 150:
+            c.showPage()
+            y = H - 80
+    y = _lines(c, 72, y, "Helvetica-Bold", 12, ["Reference"]) - 2
+    _lines(c, 72, y, "Helvetica", 11, ["1. Example, A. & Sample, G. A made-up paper. J. Test. 1, 1-2 (2020).",
+                                       "2. Placeholder, A. Another made-up paper. J. Test. 2, 3-4 (2021)."], 14)
+    c.showPage()
+    # Page 4: a figure page with only a label.
+    c.setFont("Helvetica-Bold", 15)
+    c.drawString(40, H - 50, "Figure 1")
+    for i in range(6):
+        c.rect(80 + i * 70, 200, 50, 60 + 40 * i, fill=1)
+    c.line(70, 195, 520, 195)
+    c.line(70, 195, 70, 520)
+    c.showPage()
+    c.save()
+    return path
+
+
+def test_manuscript_title_byline_and_structure(manuscript):
+    p = parse_pdf(manuscript)
+    assert p.title == "QUIETSEQ: a made-up tool for counting long-read transcripts in test documents"
+    assert p.authors == ["Ada Example", "Grace Sample", "Alan Placeholder"]      # not "Administrator"
+    kinds = [s.kind for s in p.sections]
+    assert kinds[:3] == ["introduction", "results", "discussion"]
+    results = p.sections[1]
+    assert [s.title for s in results.subsections] == ["A first finding about reporters",
+                                                      "A second finding about dose"]
+    assert p.sections[-1].kind == "references"            # headed "Reference"
+
+
+def test_label_only_figure_page(manuscript):
+    p = parse_pdf(manuscript)
+    assert [f.label for f in p.figures] == ["Figure 1"]
+    f = p.figures[0]
+    assert f.caption == "" and f.page == 3 and f.bbox
+    sc = build_script(p, RenderOptions(figures="end"))
+    assert "Figure description" not in to_text(sc)        # nothing to read aloud
+    assert "no legend found" in to_markdown(sc)
+
+
+def test_legend_title_and_body_in_different_sizes(tmp_path):
+    path = str(tmp_path / "legend.pdf")
+    c = canvas.Canvas(path, pagesize=letter)
+    y = _lines(c, 72, H - 80, "Times-Bold", 12, ["Results"]) - 2
+    y = _lines(c, 72, y, "Times-Roman", 10, _wrap(c, FILLER * 8, "Times-Roman", 10, W - 144), 13)
+    c.rect(120, 330, 300, 150, fill=1)
+    y = _lines(c, 150, 310, "Times-Bold", 9, ["Fig. 1. Dose changes the reporter signal"], 12)
+    _lines(c, 150, y, "Times-Roman", 10, ["(A) Design of the reporter used in every panel here.",
+                                          "(B) Signal in the three replicate cultures by dose."], 13)
+    c.showPage()
+    c.save()
+    p = parse_pdf(path)
+    cap = p.figures[0].caption
+    assert cap.startswith("Dose changes the reporter signal") and "(B) Signal" in cap
+    assert "signal. Panel A: Design" in clean_caption(cap)
+
+
+def test_body_size_ignores_heavy_small_print():
+    words = [{"text": "x" * 100, "size": 7.5}] * 12 + [{"text": "x" * 100, "size": 9.5}] * 8 + \
+            [{"text": "x" * 100, "size": 14.0}]
+    assert _body_size(words) == 9.5
+    assert _small_body_size(words, 9.5) == 7.5
+    assert _body_size([{"text": "x" * 100, "size": 10.0}] * 5 + [{"text": "x" * 10, "size": 12.0}]) == 10.0
+
+
+@pytest.mark.parametrize("title,kind", [
+    ("Reference", "references"), ("References and notes", "references"),
+    ("Methods summary", "methods"), ("Material and methods", "methods"),
+    ("Experimental model and subject details", "methods"),
+    ("Outlook", "conclusion"), ("Summary", "abstract"), ("Online content", "acknowledgments"),
+    ("Data availability", "acknowledgments"), ("Supplementary materials", "supplementary"),
+])
+def test_more_headings(title, kind):
+    assert classify_heading(title) == kind
+
+
+def test_mend_breaks():
+    vocab = Counter({"carcinogenesis": 3, "long-read": 4, "read": 9})
+    assert _mend_breaks("impedes carcino- genesis in long- read data", vocab) == \
+        "impedes carcinogenesis in long-read data"
