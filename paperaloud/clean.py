@@ -176,6 +176,7 @@ _SPEECH = [
     (re.compile(r"\bn\s?=\s?(?=\d)"), "n equals "),
     (re.compile(r"\bR\s?2\b|\bR\u00b2"), "R squared"),
     (re.compile(r"\blog\s?2\b|\blog\u2082"), "log 2"),
+    (re.compile(r"\b10\^(-?\d+)\b"), r"10 to the power \1"),
     (re.compile(r"\u2192"), " to "),
     (re.compile(r"\s?/\s?(?=(?:mL|ml|L|kg|g|h|min|s|day|cell|cells)\b)"), " per "),
 ]
@@ -184,6 +185,7 @@ _GREEK = {"α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "ε": "epsi
           "λ": "lambda", "σ": "sigma", "τ": "tau", "ω": "omega", "Δ": "delta", "χ": "chi"}
 
 _DEBRIS = [
+    (re.compile(r"\(\s*(?:refs?|REFS?|ReFS?)\.?\s*[\d,\u2013\s-]*\)", re.I), ""),   # "(Ref. 70)"
     (re.compile(r"\(\s*[,;\s]*\)"), ""),          # empty parens left after removal
     (re.compile(r"\[\s*[,;\s]*\]"), ""),
     (re.compile(r"\(\s*[;,]\s*"), "("),

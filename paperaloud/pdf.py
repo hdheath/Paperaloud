@@ -171,10 +171,13 @@ def _group_lines(page_no, words, tol=2.5) -> list[Line]:
                 break
         if not placed:
             rows.append([w])
+    rows = _attach_scripts(rows)
     out = []
     for row in rows:
         # A big horizontal gap inside a row means two separate items (e.g. table cells).
-        row.sort(key=lambda w: w["x0"])
+        row = _apply_scripts(sorted(row, key=lambda w: w["x0"]))
+        if not row:
+            continue
         chunk = [row[0]]
         for w in row[1:]:
             if w["x0"] - chunk[-1]["x1"] > max(18, 2.5 * w["size"]):
@@ -183,6 +186,93 @@ def _group_lines(page_no, words, tol=2.5) -> list[Line]:
             else:
                 chunk.append(w)
         out.append(_make_line(page_no, chunk))
+    return out
+
+
+_CITE_SUP = re.compile(r"\d{1,3}(?:\s?[,\u2013\u2014-]\s?\d{1,3})*[,\u2013-]?")
+_UNITS = frozenset("cm mm m km nm µm μm s min h ml l µl μl g kg mg µg μg mol mmol m2 cm2".split())
+
+
+def _attach_scripts(rows: list[list]) -> list[list]:
+    """Fold small raised, lowered or in-line words into the text line they belong to.
+
+    Superscript citation numbers, subscripts (tRNAi, log2), exponents and
+    small-capital words are extracted by the PDF library as separate tiny
+    rows. Each is attached to the larger row it overlaps and tagged, so the
+    line reads correctly and citation markers can be removed.
+    """
+    if len(rows) < 2:
+        return rows
+    info = []
+    for r in rows:
+        sizes = sorted(w["size"] for w in r)
+        info.append({"size": sizes[len(sizes) // 2], "top": min(w["top"] for w in r),
+                     "bottom": max(w["bottom"] for w in r), "x0": min(w["x0"] for w in r),
+                     "x1": max(w["x1"] for w in r), "n": len(r)})
+    absorbed = set()
+    for i, (r, a) in enumerate(zip(rows, info)):
+        if a["n"] > 6:
+            continue
+        best, best_ov = None, 0.0
+        for j, b in enumerate(info):
+            if j == i or j in absorbed or b["size"] < a["size"] * 1.18 or b["n"] < max(2, a["n"]):
+                continue
+            if b["size"] > 2.2 * a["size"] and b["n"] < 3:
+                continue                      # a drop capital, not a text line
+            ov = min(a["bottom"], b["bottom"]) - max(a["top"], b["top"])
+            if ov < 0.5 * (a["bottom"] - a["top"]):
+                continue
+            if a["x1"] < b["x0"] - 1 or a["x0"] > b["x1"] + b["size"]:
+                continue
+            if ov > best_ov:
+                best, best_ov = j, ov
+        if best is None:
+            continue
+        b = info[best]
+        for w in r:
+            w = dict(w)
+            if b["bottom"] - w["bottom"] > 0.15 * b["size"]:
+                w["_script"] = "sup"
+            elif w["bottom"] - b["bottom"] > 0.08 * b["size"] or w["top"] - b["top"] > 0.3 * b["size"]:
+                w["_script"] = "sub"
+            else:
+                w["_script"] = "inline"
+            rows[best].append(w)
+        absorbed.add(i)
+    return [r for i, r in enumerate(rows) if i not in absorbed]
+
+
+def _apply_scripts(row: list) -> list:
+    """Drop superscript citation markers; glue other super/subscripts to their word."""
+    if not any("_script" in w for w in row):
+        return row
+    out: list = []
+    for w in row:
+        kind = w.get("_script")
+        if kind in (None, "inline"):
+            out.append(w)
+            continue
+        text = w["text"]
+        prev = out[-1] if out else None
+        close = prev is not None and w["x0"] - prev["x1"] < 0.3 * prev["size"]
+        if kind == "sup":
+            if re.fullmatch(r"[*\u2020\u2021\u00a7\u00b6#,]+", text):
+                continue                                   # footnote and affiliation marks
+            if _CITE_SUP.fullmatch(text):
+                ptext = prev["text"] if prev else ""
+                is_number = bool(re.search(r"\d$", ptext)) or ptext.lower() in _UNITS
+                is_symbol = len(ptext) == 1 and ptext.isalpha()   # m6A, x2
+                if not (close and (is_number or is_symbol)):
+                    continue                               # a citation marker
+                if is_number and re.fullmatch(r"\d+", text) and not ptext.lower() in _UNITS:
+                    text = "^" + text                      # an exponent: 10^5
+        if prev is not None and close and len(text) <= 6:
+            merged = dict(prev)
+            merged["text"] = prev["text"] + text
+            merged["x1"] = max(prev["x1"], w["x1"])
+            out[-1] = merged
+        else:
+            out.append(w)
     return out
 
 
