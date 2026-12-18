@@ -63,7 +63,7 @@ BOLD_RE = re.compile(r"bold|black|heavy|semibold|demi|-b$|\.b$|,b$|medi|cmbx|cmb
 
 MAJOR_WORDS = (
     "abstract", "summary", "introduction", "background", "results", "discussion",
-    "references and notes", "reference", "material and methods", "materials & methods",
+    "references and notes", "reference", "data access", "accession numbers", "data deposition", "material and methods", "materials & methods",
     "methods summary", "online content", "supplemental information", "supplementary materials",
     "supplementary material", "conflict of interest", "conflicts of interest", "author information",
     "additional information", "reporting summary", "data and code availability", "data and materials availability",

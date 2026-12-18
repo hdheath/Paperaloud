@@ -46,7 +46,7 @@ def classify_heading(title: str) -> str:
                     r"closing remarks|final remarks)\W*", t):
         return "conclusion"
     if re.search(r"online content|author information|additional information|reporting summary|"
-                 r"ethics declaration|^\W*contributions\W*$|availability|peer review|"
+                 r"ethics declaration|^\W*contributions\W*$|availability|peer review|data access|accession numbers?|"
                  r"supplementa(?:ry|l) materials?\W*$|publisher.s note|rights and permissions", t):
         return "supplementary" if "supplement" in t else "acknowledgments"
     if re.search(r"summary|abstract", t) and words > 2:
