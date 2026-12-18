@@ -48,7 +48,8 @@ BOILERPLATE_RE = re.compile(
     r"open access|research article|submit your next manuscript|check for updates|"
     r"creative commons|this article is licensed|reprints and permissions|"
     r"continued on next page|figure supplement is available|downloaded from|"
-    r"these authors contributed|contributed equally to this|^\W*corresponding authors?\b|^\W*present address|"
+    r"these authors contributed|contributed equally to this|there are amendments to this paper|"
+    r"a correction to this article|^\W*corresponding authors?\b|^\W*present address|"
     r"^received:|^accepted:|^published:|^published online|^received \d|^accepted \d|^editor:|^copyright|^citation:|^competing interests:$|"
     r"access the most recent version|published by cold spring harbor|issn \d{4}-|"
     r"email alerting|this article cites \d+ articles|^©|^\(c\) \d{4}|all rights reserved|"
@@ -1942,10 +1943,20 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     # follow an empty Results (up to the next standard section) belong to it.
     nested: list[Section] = []
     seen_results = False
+    back_matter = False
     for s in paper.sections:
         seen_results = seen_results or s.kind in ("results", "discussion", "conclusion")
         host = nested[-1] if nested else None
-        if host is not None and s.kind == "other" and host.kind == "methods" and seen_results:
+        if seen_results and s.kind in ("methods", "references", "acknowledgments", "supplementary"):
+            back_matter = True
+        if host is not None and s.kind == "other" and back_matter and host.kind != "methods":
+            # After the paper proper has ended, odd headings ("Authors' disclosures",
+            # "Note", "Consent") are back matter, not something to read out.
+            s.kind = "acknowledgments"
+            for sub in s.subsections:
+                sub.kind = "acknowledgments"
+            nested.append(s)
+        elif host is not None and s.kind == "other" and host.kind == "methods" and seen_results:
             # Untitled-kind headings after Methods (reagents, protocols) are methods too.
             s.kind = "methods"
             for sub in s.subsections:
