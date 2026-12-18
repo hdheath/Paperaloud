@@ -1764,6 +1764,10 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             last = l
             continue
 
+        if body == main_body and l.size <= main_body - 0.9 and l.top > 0.72 * heights[l.page] \
+                and not (cur is not None and cur.kind in ("references", "acknowledgments")):
+            last = l
+            continue               # footnotes under the text: addresses, licence, "published online"
         # Paragraph breaks: vertical gap or first-line indent.
         indent = last is not None and l.page == last.page and l.col == last.col and \
             l.x0 - last.x0 > body * 0.6 and l.x0 - last.x0 < body * 4 and last.kind != "heading"
@@ -1899,6 +1903,8 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                               "is shown as 'Introduction'.")
     elif lead and sum(len(x.all_text().split()) for x in lead) < 250:
         paper.sections = paper.sections[first_known:]
+    if paper.sections and paper.sections[0].kind == "introduction":
+        _rejoin_split_paragraphs(paper.sections[:1])     # an unheaded introduction is assembled late
     paper.abstract = re.sub(r"^(?:(?:abstract|summary)\b)?[\s.:|]+", "", paper.abstract, flags=re.I)
     # Manuscripts put each figure on a page of its own, labelled just "Figure 3",
     # with the legends (if any) elsewhere in the text.

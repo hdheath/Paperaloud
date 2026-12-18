@@ -173,13 +173,47 @@ def xy_order(boxes, gutter: float = MIN_GUTTER, depth: int = 0) -> list[list]:
                 out.append(iv)
         return out
 
+    def halves(g):
+        """Split a group at its widest river: (left boxes, right boxes, river)."""
+        rv = rivers_of(g)
+        if not rv:
+            return None
+        a, b = max(rv, key=lambda iv: iv[1] - iv[0])
+        mid = (a + b) / 2
+        left = [w for w in g[0] if (w["x0"] + w["x1"]) / 2 < mid]
+        right = [w for w in g[0] if (w["x0"] + w["x1"]) / 2 >= mid]
+        return (left, right, (a, b)) if left and right else None
+
     if len(groups) > 1:
         out, run = [], []
-        for g in groups:
+        skip = False
+        for gi, g in enumerate(groups):
+            if skip:
+                skip = False
+                continue
             if rivers_of(g):
                 if run:
                     out.append(sorted(run, key=lambda w: (round(w["bottom"]), w["x0"])))
                     run = []
+                # A left column that carries on below, squeezed beside a wide figure:
+                #     AAAA  BBBB
+                #     AA  [figure]
+                # is read A, the narrow part of A, then B.
+                up = halves(g)
+                down = halves(groups[gi + 1]) if gi + 1 < len(groups) else None
+                if up and down:
+                    (l1, r1, (a1, b1)), (l2, r2, _) = up, down
+                    l2_text = [w for w in l2 if "pseudo" not in w]
+                    if l2_text and len(l2_text) == len(l2) and len(_strips(l2)) >= 3 \
+                            and abs(min(w["x0"] for w in l2) - min(w["x0"] for w in l1)) <= 8 \
+                            and max(w["x1"] for w in l2) <= a1 + 2 \
+                            and min(w["x0"] for w in r2) < a1 and max(w["x1"] for w in r2) > b1:
+                        out.extend(xy_order(l1, gutter, depth + 1))
+                        out.extend(xy_order(l2, gutter, depth + 1))
+                        out.extend(xy_order(r1, gutter, depth + 1))
+                        out.extend(xy_order(r2, gutter, depth + 1))
+                        skip = True
+                        continue
                 out.extend(xy_order(g[0], gutter, depth + 1))
             else:
                 run.extend(g[0])       # consecutive single-column strips are one flow
