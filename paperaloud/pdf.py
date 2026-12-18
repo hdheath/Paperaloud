@@ -985,7 +985,8 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
             key = (0 if same_row else 1, l.top, l.x0)
             if best is None or key < best[0]:
                 best = (key, l)
-        if best is None and last.bottom > 0.8 * heights[last.page] and small:
+        if best is None and last.bottom > 0.8 * heights[last.page] and (
+                small or not re.search(r"[.!?)\]]$", last.text.strip())):
             # The legend may run on at the top of the next page.
             nxt = [l for l in by_page.get(last.page + 1, []) if id(l) not in consumed and size_ok(l)
                    and l.top < 0.25 * heights[l.page] and len(l.words) > 3]
@@ -995,6 +996,9 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
             break
         l = best[1]
         text = l.text.strip()
+        if len(text) <= 3 and l.x1 - l.x0 < 2.5 * csize and best[0] is not None:
+            consumed.add(id(l))         # a stray glyph between two lines ("=" set in a symbol font)
+            continue
         if CAPTION_RE.match(text) or TABLE_RE.match(text):
             break
         low = text.lower().strip(" .:")

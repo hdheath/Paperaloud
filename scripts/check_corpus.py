@@ -90,7 +90,8 @@ def main():
                     f"{p.broken}% | {'; '.join(issues) or 'none'} |")
         mark = "ok   " if not issues else "CHECK"
         print(f"{mark} {f.name[:42]:42} {len(p.sections):2d} sec {len(p.figures):2d} fig "
-              f"{words:6,d} w {p.broken:3d}% cut {dt:4.1f}s  {'; '.join(issues)}", flush=True)
+              f"{words:6,d} w {p.broken:3d}% cut {dt:4.1f}s "
+              f"{sum(len(x.caption.split()) for x in p.figures):5d} lw  {'; '.join(issues)}", flush=True)
     print(f"\n{ok}/{len(pdfs)} papers with no flags")
     if a.markdown:
         head = ("| Paper | Sections | Figures | Words read | Paragraphs cut mid-sentence | Flags |\n"
