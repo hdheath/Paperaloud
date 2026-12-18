@@ -662,25 +662,42 @@ def _body_size(all_words) -> float:
 
 
 def _strip_running(lines: list[Line], heights: dict, n_pages: int) -> list[Line]:
+    """Remove running headers, footers and page numbers."""
     def key(l):
         t = re.sub(r"\d+", "#", l.text.lower())
-        return re.sub(r"\s+", " ", t).strip()
+        t = re.sub(r"\s+", " ", t).strip()
+        return re.sub(r"^[#\s|·•-]+|[#\s|·•-]+$", "", t)
 
-    edge = []
-    for l in lines:
+    def at_edge(l):
         h = heights[l.page]
-        if l.top < 0.085 * h or l.bottom > 0.925 * h:
-            edge.append(l)
-    counts = Counter(key(l) for l in edge)
+        return l.top < 0.085 * h or l.bottom > 0.925 * h
+
+    edge_pages: dict[str, set] = defaultdict(set)
+    anywhere: dict[tuple, set] = defaultdict(set)
+    for l in lines:
+        k = key(l)
+        if not k:
+            continue
+        if at_edge(l):
+            edge_pages[k].add(l.page)
+        if len(l.words) <= 20:
+            anywhere[(k, round(l.top / 12))].add(l.page)
     thresh = max(2, int(0.25 * n_pages))
+    repeat = max(3, int(0.3 * n_pages))
     out = []
     for l in lines:
-        h = heights[l.page]
-        at_edge = l.top < 0.085 * h or l.bottom > 0.925 * h
-        if at_edge and (counts[key(l)] >= thresh or re.fullmatch(r"[\d\s|.\-–of]+", l.text.strip())):
+        k = key(l)
+        edge = at_edge(l)
+        if edge and (len(edge_pages[k]) >= thresh or re.fullmatch(r"[\d\s|.\-–of]+", l.text.strip())):
             continue
-        if at_edge and re.search(r"\b(page|pp?\.)\s*\d+|\d+\s+of\s+\d+|doi\.org|©|copyright", l.text, re.I) \
+        if edge and re.search(r"\b(page|pp?\.)\s*\d+|\d+\s+of\s+\d+|doi\.org|©|copyright|www\.", l.text, re.I) \
                 and len(l.text.split()) < 25:
+            continue
+        # The same short line at the same height on many pages is page furniture
+        # even when it is not at the very edge.
+        if k and len(l.words) <= 20 and len(k) > 5 and \
+                len(anywhere[(k, round(l.top / 12))] | anywhere.get((k, round(l.top / 12) + 1), set())
+                    | anywhere.get((k, round(l.top / 12) - 1), set())) >= repeat:
             continue
         out.append(l)
     return out
@@ -823,6 +840,11 @@ def _readable(text: str) -> bool:
         return False
     if len(words) < 6 and not re.search(r"[.!?:)]$", text):
         return False
+    if len(words) >= 8:
+        # Prose is full of small function words; rows of gene names and axis labels are not.
+        glue = sum(1 for w in words if w.lower().strip(".,;:()") in _FUNCTION_WORDS)
+        if glue < 0.06 * len(words) or (glue < 0.1 * len(words) and not re.search(r"[.!?]", text)):
+            return False
     return True
 
 
@@ -1329,6 +1351,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                         sec.paragraphs.remove(paper.abstract)
     paper.sections = [s for s in sections if s.kind != "abstract" or not paper.abstract
                       or " ".join(s.paragraphs) != paper.abstract]
+    _rejoin_split_paragraphs(sections)
     for s in paper.sections:
         _prune_subsections(s)
     paper.sections = [s for s in paper.sections
@@ -1394,8 +1417,59 @@ _JUNK_RE = re.compile(
 
 def _front_matter_junk(p: str) -> bool:
     """Affiliations, author lists and article metadata that sit above the introduction."""
-    hits = len(_JUNK_RE.findall(p))
+    words = p.split()
+    if p.count(",") >= 4 and sum(w[:1].isupper() or w in ",&" for w in words) > 0.75 * len(words):
+        return True                    # a list of names
+    hits = len(_JUNK_RE.findall(p)) + len(re.findall(r"www\.|https?:", p))
     return hits >= 2 or (hits == 1 and len(p.split()) < 60)
+
+
+_ENDS = re.compile(r"[.!?:;)\]\"”’]$")
+_LOWER_OK = re.compile(r"^(?:mRNAs?|uORFs?|miRNAs?|lncRNAs?|siRNAs?|shRNAs?|cDNAs?|tRNAs?|rRNAs?|snRNAs?|"
+                       r"eIF\w*|p\d+|i[A-Z]\w*|[a-z]+[A-Z0-9]\w*|[a-z]-\w+|de novo|in (?:vivo|vitro|situ|silico))\b")
+
+
+def _rejoin_split_paragraphs(sections: list[Section]) -> None:
+    """Stitch paragraphs that a page break, figure or box cut in two.
+
+    A paragraph that starts with a lowercase word continues an earlier one
+    that stopped without closing punctuation. The pieces can be a few
+    paragraphs apart, or on either side of a heading that the page layout
+    put between them.
+    """
+    flat: list[tuple[Section, str]] = []
+    for s in sections:
+        if s.kind in ("references", "figure_legends"):
+            continue
+        for sec in s.walk():
+            for p in sec.paragraphs:
+                flat.append((sec, p))
+    removed: set[int] = set()
+    texts = [p for _, p in flat]
+    for i, (sec, p) in enumerate(flat):
+        if not re.match(r"^[a-z(]", p) or _LOWER_OK.match(p):
+            continue
+        for j in range(i - 1, max(-1, i - 5), -1):
+            if j in removed:
+                continue
+            if not _ENDS.search(texts[j]) and len(texts[j].split()) > 8:
+                joined = texts[j]
+                if joined.endswith("-") and re.match(r"^[a-z]", p):
+                    joined = joined[:-1] + p
+                else:
+                    joined = joined + " " + p
+                texts[j] = joined
+                removed.add(i)
+                break
+    # Write the results back.
+    by_sec: dict[int, list[str]] = defaultdict(list)
+    order: dict[int, Section] = {}
+    for i, (sec, _) in enumerate(flat):
+        order[id(sec)] = sec
+        if i not in removed:
+            by_sec[id(sec)].append(texts[i])
+    for sid, sec in order.items():
+        sec.paragraphs = by_sec.get(sid, [])
 
 
 def _prune_subsections(sec: Section) -> None:
