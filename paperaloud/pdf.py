@@ -38,7 +38,7 @@ X_TOL = 1.0          # word gap tolerance; the default (3) glues words together 
 
 CAPTION_RE = re.compile(
     r"^(?:Supplementa(?:ry|l)\s+|Extended\s+Data\s+|Appendix\s+)?(?:Figure|Fig\.?|FIGURE|FIG\.?)\s*"
-    r"(S?\d{1,2})(?:\s*[.:|]|\s+(?=[A-Z(])|\s*$)"
+    r"(S?\d{1,2})(?:\s*[.:|]|\s+(?=[A-Z(0-9\u03b1-\u03c9])|\s*$)"
 )
 TABLE_RE = re.compile(r"^(?:Supplementary\s+)?(?:Table|TABLE)\s+S?\d+\b")
 NUMBERED_HEADING_RE = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,2}\.?|[IVX]{1,4}\.)\s+[A-Z]")
@@ -55,7 +55,7 @@ BOILERPLATE_RE = re.compile(
     r"feature|opinion|commentary|editorial|news\s*&\s*views|brief communication)$|"
     r"biorxiv preprint|not certified by peer review|no reuse allowed",
     re.I)
-BOLD_RE = re.compile(r"bold|black|heavy|semibold|demi|-b$|\.b$|,b$|medi", re.I)
+BOLD_RE = re.compile(r"bold|black|heavy|semibold|demi|-b$|\.b$|,b$|medi|cmbx|cmb\d", re.I)
 
 MAJOR_WORDS = (
     "abstract", "summary", "introduction", "background", "results", "discussion",
@@ -87,6 +87,7 @@ class Line:
     col: int = -1               # -1 = full width
     fig: float = 0.0            # fraction of words inside a drawing
     run: int = 1                # length of the same-style run this line belongs to
+    color: str = ""             # text colour, if the whole line shares one
     kind: str = "body"
 
     @property
@@ -96,6 +97,19 @@ class Line:
     @property
     def height(self) -> float:
         return self.bottom - self.top
+
+
+def _color_key(c) -> str:
+    """A comparable name for a PDF colour value (grey, RGB or CMYK)."""
+    if c is None:
+        return "k"
+    try:
+        vals = [round(float(v), 1) for v in (c if isinstance(c, (list, tuple)) else [c])]
+    except (TypeError, ValueError):
+        return "k"
+    if vals in ([0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]):
+        return "k"
+    return ",".join(str(v) for v in vals)
 
 
 def _norm(s: str) -> str:
@@ -118,6 +132,8 @@ def _make_line(page_no, words) -> Line:
               x0=words[0]["x0"], x1=max(w["x1"] for w in words), words=words)
     ln.size = Counter(sizes).most_common(1)[0][0]
     ln.fig = sum(1 for w in words if w.get("fig")) / len(words)
+    colors = {w.get("color", "") for w in words}
+    ln.color = colors.pop() if len(colors) == 1 else "mixed"
     ln.font = fonts.most_common(1)[0][0]
     bold_flags = [_is_bold(w["fontname"]) for w in words]
     ln.bold = all(bold_flags)
@@ -140,7 +156,14 @@ def _group_lines(page_no, words, tol=2.5) -> list[Line]:
         placed = False
         for row in rows[-4:]:
             ref = row[0]
-            if abs(w["bottom"] - ref["bottom"]) <= tol and abs(w["size"] - ref["size"]) < 1.6:
+            same_base = abs(w["bottom"] - ref["bottom"]) <= tol and abs(w["size"] - ref["size"]) < 1.6
+            # A word in another font (code, symbols) can sit a few points lower or higher.
+            overlap = min(w["bottom"], ref["bottom"]) - max(w["top"], ref["top"])
+            shifted = abs(w["size"] - ref["size"]) < 1.0 and \
+                overlap > 0.55 * min(w["bottom"] - w["top"], ref["bottom"] - ref["top"]) and \
+                any(abs(w["x0"] - r["x1"]) < 0.8 * w["size"] or abs(r["x0"] - w["x1"]) < 0.8 * w["size"]
+                    for r in row)
+            if same_base or shifted:
                 row.append(w)
                 placed = True
                 break
@@ -225,16 +248,30 @@ def _order_page(page_no, words, width, body_size, doc_gutters=None, regions=None
                 normal.append(w)
             else:
                 per_region[idx].append(w)
+        outside = list(normal)
         for idx, ws in per_region.items():
             lines = _group_lines(page_no, ws)
             short = [l for l in lines if len(l.words) < 9]
             long_ = [l for l in lines if len(l.words) >= 9]
             n_long = sum(len(l.words) for l in long_)
             if n_long > 0.4 * len(words):
+                for w in ws:
+                    w["fig"] = False
                 normal.extend(ws)          # this "figure" is really a text frame
                 continue
             for l in long_:
                 normal.extend(l.words)     # captions or text that sit inside the drawing's box
+            # A short piece that continues a text line just outside the box is text too.
+            keep_short = []
+            for l in short:
+                joined = any(abs(w["bottom"] - l.bottom) < 2 and
+                             (0 <= w["x0"] - l.x1 < 0.7 * l.size or 0 <= l.x0 - w["x1"] < 0.7 * l.size)
+                             for w in outside)
+                if joined or CAPTION_RE.match(l.text):
+                    normal.extend(l.words)
+                else:
+                    keep_short.append(l)
+            short = keep_short
             if short:
                 x0, t, x1, b = regions[idx]
                 pseudo.append({"x0": x0, "x1": x1, "top": t, "bottom": b, "pseudo": short})
@@ -488,6 +525,15 @@ def _mark_heading_fonts(lines: list[Line], all_words) -> None:
         if not l.bold and len(l.words) <= 16 and all(w["fontname"] in rare for w in l.words) \
                 and l.font in rare and chars[l.font] > 20:
             l.bold = True
+    # Headings set in a colour (common in Cell Press and Trends journals).
+    colour = Counter()
+    for w in all_words:
+        colour[w.get("color", "k")] += len(w["text"])
+    main = colour.most_common(1)[0][0] if colour else "k"
+    for l in lines:
+        if not l.bold and l.color not in (main, "mixed", "") and 2 <= len(l.words) <= 16 \
+                and colour[l.color] < 0.06 * sum(colour.values()):
+            l.bold = True
 
 
 def _body_size(all_words) -> float:
@@ -578,6 +624,13 @@ def _fix_primes(text: str) -> str:
     return _PRIME_FIX.sub(r"\1′ ", text)
 
 
+def _style(l: Line) -> tuple:
+    """Heading style: type size, font, and whether it is set in capitals."""
+    letters = [c for c in l.text if c.isalpha()]
+    caps = bool(letters) and sum(c.isupper() for c in letters) > 0.8 * len(letters)
+    return (round(l.size * 2) / 2, l.font, caps)
+
+
 def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heights: dict,
                     line_gap: float = 3.0) -> list[Line]:
     """Collect the lines of a figure legend by position, not reading order.
@@ -602,7 +655,8 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
         for l in page_lines:
             if id(l) in consumed or not size_ok(l) or not l.text.strip():
                 continue
-            same_row = abs(l.bottom - last.bottom) < 2.5 and l.x0 >= last.x1 - 1 and l.x0 - last.x1 < 40
+            same_row = abs(l.bottom - last.bottom) < 2.5 and l.x0 >= last.x1 - 1 and \
+                l.x0 - last.x1 < 0.8 * csize
             reach = max(2.2 * max(l.height, 6), line_gap + 0.6 * csize) if small else \
                 max(0.9 * l.height, line_gap + 0.6 * csize)
             below = -1 <= l.top - last.bottom < reach and \
@@ -625,6 +679,8 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
         if CAPTION_RE.match(text) or TABLE_RE.match(text):
             break
         low = text.lower().strip(" .:")
+        if not small and start.bold and not l.bold:
+            break                       # an all-bold legend ends where the bold ends
         if low in MAJOR_WORDS or (
                 not small and (l.bold or l.size > csize + 0.3) and len(l.words) <= 14
                 and l.font != last.font and l.top - last.bottom > line_gap + 2):
@@ -662,8 +718,33 @@ def _fix_hyphen_slips(text: str, vocab: Counter) -> str:
     return _HYPHEN_SLIP.sub(fix, text)
 
 
+_LIG = re.compile(r"(\b\w+)?(\s)(ffi|ffl|fi|fl|ff)\s(\w+)")
+_LIG_STARTS = ("first", "find", "final", "field", "figure", "file", "filter", "fit", "five", "fix",
+               "flow", "fluor", "flank", "flex", "fly", "flies", "flat", "flag", "fluid", "flux",
+               "fine", "finite", "fiber", "fibr", "fidel", "fill", "film", "firm", "fish", "fiss",
+               "flash", "fluct", "flip", "float", "fig", "fifty", "fifth", "finish", "finger")
+
+
+def _fix_ligatures(text: str) -> str:
+    """Rejoin words broken around fi/fl ligatures: 'speci fi cally', 'in fl uence', 'the fi rst'."""
+    def fix(m):
+        prev, sp, lig, nxt = m.group(1), m.group(2), m.group(3), m.group(4)
+        tail = (lig + nxt).lower()
+        if prev is None or tail.startswith(_LIG_STARTS) and len(prev) <= 6 and \
+                prev.lower() in _FUNCTION_WORDS:
+            return f"{prev or ''}{sp}{lig}{nxt}"
+        return f"{prev}{lig}{nxt}"
+    return _LIG.sub(fix, text)
+
+
+_FUNCTION_WORDS = frozenset(
+    "the a an of to in and is was for with that this by on at as we our are were be or from their "
+    "its these those which not can has have had also most more two each when where while into "
+    "one three four may will than then but if it they he she his her all any both such no".split())
+
+
 def _join_lines(lines: list[str], vocab: Counter) -> str:
-    return _fix_hyphen_slips(_fix_primes(_join_lines_raw(lines, vocab)), vocab)
+    return _fix_ligatures(_fix_hyphen_slips(_fix_primes(_join_lines_raw(lines, vocab)), vocab))
 
 
 def _join_lines_raw(lines: list[str], vocab: Counter) -> str:
@@ -708,12 +789,12 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                     # A landscape page (usually a full-page figure with its legend).
                     chars, direction = turned
                     ws = _pdf_extract_words(chars, x_tolerance=X_TOL, y_tolerance=2,
-                                            extra_attrs=["fontname", "size"])
+                                            extra_attrs=["fontname", "size", "non_stroking_color"])
                     regions = [_turn_box(r, direction, page.width, page.height) for r in regions]
                     rotated_pages.add(i)
                 else:
-                    ws = page.extract_words(x_tolerance=X_TOL, y_tolerance=2,
-                                            extra_attrs=["fontname", "size"], use_text_flow=False)
+                    ws = page.extract_words(x_tolerance=X_TOL, y_tolerance=2, use_text_flow=False,
+                                            extra_attrs=["fontname", "size", "non_stroking_color"])
                 page_regions[i] = regions
                 for w in ws:
                     w["fig"] = bool(regions) and _in_regions(w, regions)
@@ -723,6 +804,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             ws = [w for w in ws if w.get("upright", True)]
             for w in ws:
                 w["text"] = _norm(re.sub(r"\(cid:\d+\)", "", w["text"]))
+                w["color"] = _color_key(w.get("non_stroking_color"))
             ws = [w for w in ws if w["text"].strip()]
             per_page.append(ws)
             all_words.extend(ws)
@@ -775,7 +857,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         text = " ".join(l.text for l in block)
         if len(text.split()) >= 3 and not BOILERPLATE_RE.search(text) and \
                 not re.fullmatch(r"[A-Z\s&:|-]{3,40}", text.strip()):
-            paper.title = _fix_primes(text)
+            paper.title = _fix_ligatures(_fix_primes(text))
             title_lines = block
             break
     if not paper.title:
@@ -817,7 +899,8 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
 
     # Style runs: consecutive lines in the same font and size with normal spacing.
     def same_style(a, b):
-        return a.page == b.page and a.font == b.font and abs(a.size - b.size) < 0.3 and \
+        return a.page == b.page and a.font == b.font and a.bold == b.bold and \
+            a.color == b.color and abs(a.size - b.size) < 0.3 and \
             0 <= b.top - a.bottom < 1.6 * max(a.height, 1) and a.col == b.col
     i = 0
     while i < len(lines):
@@ -839,16 +922,17 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         prev = lines[k - 1] if k else None
         nxt = lines[k + 1] if k + 1 < len(lines) else None
         low = re.sub(r"^[\dIVX.\s]+", "", l.text.lower()).strip(" .:")
-        if low in ("introduction", "results", "discussion", "methods", "materials and methods",
-                   "results and discussion", "background", "experimental procedures", "star methods"):
+        if low in ("results", "discussion", "methods", "materials and methods", "method details",
+                   "results and discussion", "experimental procedures", "star methods",
+                   "online methods"):
             has_standard = True
         if l.size >= body - 0.7 and _looks_like_heading(l, body, prev, nxt):
-            style_count[(round(l.size * 2) / 2, l.font)] += 1
+            style_count[_style(l)] += 1
     review_major = None
     if not has_standard:
         often = [st for st, n in style_count.items() if n >= 3]
         if often:
-            review_major = max(often, key=lambda st: (st[0], style_count[st]))
+            review_major = max(often, key=lambda st: (st[0], st[2], style_count[st]))
 
     # Walk the lines in reading order and build sections, paragraphs and captions.
     sections: list[Section] = []
@@ -924,7 +1008,8 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         # A heading that wraps onto further lines.
         if last is not None and last.kind == "heading" and not caption and target() is not None \
                 and not para and not target().paragraphs and not target().subsections \
-                and l.font == last.font and abs(l.size - last.size) < 0.3 and l.page == last.page \
+                and l.font == last.font and l.bold == last.bold and l.color == last.color \
+                and abs(l.size - last.size) < 0.3 and l.page == last.page \
                 and 0 <= l.top - last.bottom < 1.2 * l.height and len(target().title.split()) < 20 \
                 and last.text.lower().strip(" .:") not in MAJOR_WORDS:
             t = target()
@@ -937,7 +1022,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
 
         m = CAPTION_RE.match(text)
         if m and l.size <= body + 0.5 and \
-                (new_block or l.size < body - 0.3 or _is_bold(l.words[0]["fontname"])):
+                (new_block or l.size < body - 0.3 or l.bold or _is_bold(l.words[0]["fontname"])):
             flush_para()
             label = m.group(1).upper()
             cap_lines = _gather_caption(l, by_page, consumed, body, heights, line_gap)
@@ -1008,7 +1093,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 continue
             flush_para()
             title = re.sub(r"^(?:\d{1,2}(?:\.\d{1,2}){0,2}\.?|[IVX]{1,4}\.)\s+", "", text).strip(" .:")
-            title = _fix_hyphen_slips(_fix_primes(title), vocab)
+            title = _fix_ligatures(_fix_hyphen_slips(_fix_primes(title), vocab))
             if title.isupper() and title.lower() in MAJOR_WORDS:
                 title = title.capitalize()
             kind = classify_heading(title)
@@ -1016,7 +1101,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             if keyword_head or cur is None:
                 is_major = True
             elif review_major is not None:
-                is_major = (round(l.size * 2) / 2, l.font) == review_major
+                is_major = _style(l) == review_major
             elif cur_size > l.size + 0.5:
                 is_major = False
             elif cur.title.lower() in MAJOR_WORDS and l.size <= cur_size + 0.3 and kind == "other":
@@ -1038,7 +1123,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             continue
 
         # Run-in bold heading ("Polysome profiling. We measured ...").
-        if l.bold_prefix and new_block and cur is not None and cur.kind not in ("references",):
+        if l.bold_prefix and new_block and cur is not None and cur.kind not in ("references", "abstract"):
             flush_para()
             title = l.bold_prefix.strip(" .:")
             cur_sub = Section(title=title, kind=cur.kind)
