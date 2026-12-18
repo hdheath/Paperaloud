@@ -55,6 +55,10 @@ def check(path: Path, outdir: Path | None):
                and x.kind == "other" and len(x.all_text().split()) < 60)
     if tiny > 2:
         issues.append(f"{tiny} stray headings")
+    paras = [x for s in p.sections if s.kind not in ("references", "acknowledgments", "figure_legends")
+             for sec in s.walk() for x in sec.paragraphs]
+    cut = sum(1 for x in paras if not re.search(r"[.!?:;)\]\"”’]$", x) or re.match(r"^[a-z]", x))
+    p.broken = round(100 * cut / max(1, len(paras)))
     return p, words, issues, time.time() - t
 
 
@@ -62,12 +66,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("folder")
     ap.add_argument("--out", default=None, help="also write .listen.txt files here")
+    ap.add_argument("--markdown", default=None, help="write the results as a Markdown table to this file")
     a = ap.parse_args()
     outdir = Path(a.out) if a.out else None
     if outdir:
         outdir.mkdir(parents=True, exist_ok=True)
     pdfs = sorted(Path(a.folder).expanduser().rglob("*.pdf"))
     ok = 0
+    rows = []
     for f in pdfs:
         try:
             p, words, issues, dt = check(f, outdir)
@@ -75,10 +81,20 @@ def main():
             print(f"CRASH {f.name[:50]:50} {type(e).__name__}: {e}")
             continue
         ok += not issues
+        kinds = list(dict.fromkeys(s.kind for s in p.sections if s.kind not in
+                                   ("other", "references", "acknowledgments", "figure_legends", "supplementary")))
+        rows.append(f"| {f.stem.replace('_etal_', ' et al. ').replace('_', ' ')} | {len(p.sections)} "
+                    f"({', '.join(kinds) or 'topical headings'}) | {len(p.figures)} | {words:,} | "
+                    f"{p.broken}% | {'; '.join(issues) or 'none'} |")
         mark = "ok   " if not issues else "CHECK"
         print(f"{mark} {f.name[:42]:42} {len(p.sections):2d} sec {len(p.figures):2d} fig "
-              f"{words:6,d} w {dt:4.1f}s  {'; '.join(issues)}", flush=True)
+              f"{words:6,d} w {p.broken:3d}% cut {dt:4.1f}s  {'; '.join(issues)}", flush=True)
     print(f"\n{ok}/{len(pdfs)} papers with no flags")
+    if a.markdown:
+        head = ("| Paper | Sections | Figures | Words read | Paragraphs cut mid-sentence | Flags |\n"
+                "|---|---|---|---|---|---|\n")
+        Path(a.markdown).write_text(head + "\n".join(rows) + f"\n\n{ok}/{len(pdfs)} papers with no flags.\n",
+                                    encoding="utf-8")
 
 
 if __name__ == "__main__":

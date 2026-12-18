@@ -13,18 +13,20 @@ Read-aloud apps stumble on papers. They read citations out loud ("Smith et al., 
 | `10 µM`, `37°C`, `±`, `e.g.`, `et al.` | `10 micromolar`, `37 degrees Celsius`, `plus or minus`, `for example`, `and colleagues` |
 | Figure legend `(A) … (B) …` | `Figure 2. … Panel A: … Panel B: …`, read right after the paragraph that first mentions it |
 
-## Two modes
+## What you get
 
-1. **Basic mode** needs no account and doesn't send anything anywhere. It parses the paper, cleans the text, and writes it out as:
+1. **Basic mode** needs no account and sends nothing anywhere. It parses the paper, cleans the text, and writes:
+   - `paper.html`: a **reader page** that speaks the paper in your browser. It highlights each sentence as it's read, shows each figure next to its description, and lets you tap any sentence to start there. It works on a phone. Speed, voice, and whether to read figure descriptions are adjustable.
    - `paper.listen.txt`: plain prose for any text-to-speech app (ElevenReader, Speechify, Voice Dream, NaturalReader, Apple Speak Screen)
    - `paper.md`: the same content with headings
-   - `paper.json`: the full structure (sections, figures, and the script)
-2. **`--claude` mode** adds Claude's explanations on top. Each one is clearly labelled as *Claude's note* so you can always tell the authors' words apart from the explanation:
+   - `paper.json` (on request): the full structure
+2. **`--claude` mode** adds Claude's explanations on top. Each one is labelled as *Claude's note*, so you can always tell the authors' words from the explanation:
    - **overview**: the question the paper asks, why it matters, and a roadmap
    - **glossary**: five to eight key terms in plain language
    - **sections**: a two- or three-sentence lead-in before each section
    - **figures**: a spoken walkthrough of each figure. With `--figure-images`, Claude also *looks at the figure image*, not just the legend.
-   - **`--podcast`**: a two-host conversation script, written section by section from that section's own text so it stays tied to the paper
+   - **`--podcast`**: a two-host conversation script, written section by section from that section's own text
+3. **`--online`** (for PDFs) uses the DOI found in the PDF to look up the full author list, journal and year. If the paper is open access, it swaps in the publisher's labeled full text, which is more accurate than any PDF parse, and keeps the figure images from your PDF.
 
 ## Install
 
@@ -45,6 +47,9 @@ paperaloud PMC1234567                       # a PubMed Central ID
 paperaloud 10.1101/2024.01.01.123456        # a bioRxiv / medRxiv DOI (made-up example)
 paperaloud pmid:12345678                    # resolved to PMC when the paper is open access
 
+# Use the DOI in the PDF to get authors/journal/year and, if open access, the labeled full text
+paperaloud paper.pdf --online
+
 # Check what was detected before you listen
 paperaloud paper.pdf --outline
 
@@ -64,6 +69,9 @@ The main options:
 
 | Option | What it does |
 |---|---|
+| `-f txt,md,html,json` | Which files to write (default `txt,md,html`) |
+| `--online` | Look up the DOI for authors/journal/year; use labeled full text if open access |
+| `--no-images` | Leave figure images out of the reader page |
 | `--figures inline\|end\|none` | Where figure descriptions go. Default: right after the paragraph that first mentions them. |
 | `--include-methods` | Read Methods too (skipped by default) |
 | `--skip references,acknowledgments,…` | Section types to leave out |
@@ -76,47 +84,43 @@ Claude's responses are cached in `~/.cache/paperaloud/`, so re-running a paper d
 
 ## Which input to use
 
-**JATS XML beats PDF.** Open-access papers in PubMed Central, and every bioRxiv preprint, are available as XML in which every section, figure legend, and citation is already labeled. paperaloud fetches it from Europe PMC, NCBI, or bioRxiv when you give it an ID, so nothing has to be guessed. Use a PDF when that's all you have.
+**Labeled full text (JATS XML) beats PDF.** Open-access papers in PubMed Central, and bioRxiv preprints, are available as XML in which every section, figure legend, and citation is already labeled. Give paperaloud an ID (`PMC…`, `pmid:…`, a DOI), or add `--online` to a PDF run, and it uses that text when it can. Use the PDF alone when that's all there is.
 
 ### How PDF parsing works
 
 A PDF only has characters at positions, so `paperaloud/pdf.py` rebuilds the structure in stages:
 
-1. **Columns.** Finds the column gutters on each page (two- or three-column layouts) and reads column by column. Lines that span the full width (titles, wide legends) split the page into bands. On figure-heavy pages it falls back to the paper's usual layout.
-2. **Page furniture.** Drops running headers and footers, page numbers, bioRxiv line numbers, publisher cover sheets, licence lines, and DOIs.
-3. **Figures.** Finds drawings (clusters of vector shapes or images) and drops the axis labels inside them. Captions are detected (`Figure 3.`, `Fig. 2 |`, …) and followed across columns and page breaks.
-4. **Headings.** Matched by known names (Abstract, Results, STAR Methods, …), by font size, by bold or rarely used fonts, and by run-in bold headings ("**Polysome profiling.** We …"). Multi-line headings are merged, and the heading hierarchy comes from font size.
-5. **Paragraphs.** Lines are joined with hyphenation repaired using the paper's own vocabulary. A paragraph that is interrupted by a page break, a figure, or an eLife digest box is stitched back together.
+1. **Reading order** (`layout.py`). Each page is cut into horizontal strips, strips that share a column gutter are grouped, and each group is split at the gutter and handled again (a recursive XY-cut). This copes with layouts that change partway down a page: two columns under a full-width abstract, a narrow text column beside a wide figure, three columns, margin notes. Sideways (landscape) pages are turned upright first.
+2. **Figures.** Drawings are found as clusters of vector shapes or images, and treated as solid blocks so axis labels can't confuse the layout. Labels inside them are dropped. Boxed text (an abstract in a frame) is recognised as text.
+3. **Legends.** A legend starts at a line like `Figure 3.` / `Fig. 2 |` / `Figure 8:` and is collected by position: the nearest lines below in the legend's type size, across column and page breaks.
+4. **Small type.** Superscript citation numbers are removed. Subscripts and exponents are glued back onto their word (`tRNAi`, `10^5`). Words set in small capitals stay in the line.
+5. **Page furniture.** Running headers and footers, page numbers, manuscript line numbers, publisher cover sheets, tables of contents, licence lines and banner words ("REVIEWS", "OPEN") are dropped.
+6. **Headings.** Found by known names (Abstract, Results, STAR Methods…), type size, bold or rarely used fonts, and text colour. Run-in headings ("**Cell culture.** HEK293 cells…") are split off, including ones that wrap onto two lines. In reviews, which have no standard headings, the largest repeated heading style marks the top-level sections.
+7. **Paragraphs.** Lines are joined with hyphenation repaired from the paper's own vocabulary, ligatures rejoined (`speci fi c` → `specific`), and drop capitals put back. Paragraphs cut by a page break, figure or box are stitched together.
+8. **Details.** Title, abstract, DOI, journal and year come from the page and the PDF's metadata.
+
+Pages are read in parallel, so a figure-heavy paper takes a few seconds on a laptop.
 
 ### Tested on
 
-16 PDFs with different layouts: Cell, eLife, EMBO Journal, Genome Biology, Genome Research, PNAS, PLoS One, Nature Reviews Genetics, Science, a KDD conference paper, a bioRxiv preprint with line numbers, and two UCSC thesis proposals. For each paper, `--outline` should show the right sections, and figure legends should be complete. The weakest cases are review articles with heavy, text-laden figures (Nature Reviews, Science reviews). There, some figure text still gets through and section detection is coarser. Check `--outline`, and prefer JATS for those.
+40 PDFs with different layouts: Cell, eLife, EMBO Journal, Genome Biology, Genome Research, PNAS, PLoS One, Nature Methods, Nature Communications, Nature Reviews (Genetics, MCB), Science, Trends, Oncogene, NAR Cancer, JNCI, Scientific Reports, BMC Genomics, a KDD conference paper, bioRxiv preprints, and two UCSC thesis proposals. Per-paper results are in [docs/TESTING.md](docs/TESTING.md).
 
-| Paper | Sections found | Figures | Words read | Notes |
-|---|---|---|---|---|
-| Thesis proposal A | introduction | 4 | 6,566 | good |
-| Thesis proposal B | introduction | 7 | 6,242 | good |
-| Arava et al. 2003 | introduction, methods, results, discussion | 3 | 4,675 | good |
-| Brooks et al. 2014 | introduction, results, discussion, methods | 5 | 3,637 | good |
-| Chen Guestrin 2016 | introduction, conclusion | 11 | 6,874 | good |
-| Floor Doudna 2016 | introduction, digest, results, discussion, methods | 7 | 6,283 | good |
-| Gruber Zavolan 2019 | — | 5 | 6,608 | no standard headings (review layout); 1 legend(s) incomplete |
-| Hinnebusch et al. 2016 | — | 1 | 2,621 | no standard headings (review layout) |
-| Johnstone et al. 2016 | introduction, results, discussion, methods | 6 | 6,522 | 2 legend(s) incomplete |
-| Love et al. 2014 | introduction, results, conclusion, methods | 9 | 8,237 | good |
-| Mayr Bartel 2009 | introduction, results, discussion | 5 | 6,219 | good |
-| Ritter et al. 2024 | introduction, results, discussion, methods | 5 | 5,951 | good |
-| Roach et al. 2020 | introduction, results, discussion, methods | 5 | 6,743 | good |
-| Spies et al. 2013 | introduction, results, discussion, methods | 3 | 7,640 | good |
-| Tang et al. 2024 | introduction, results, discussion, methods | 4 | 4,907 | good |
-| Zhao et al. 2017 | introduction, results, discussion, methods | 5 | 4,176 | good |
+To check your own library:
+
+```bash
+python scripts/check_corpus.py ~/Zotero/storage --out /tmp/listen
+```
+
+It prints one line per paper and flags the ones worth a look (missing figure numbers, short legends, leftover citations).
 
 ## Limitations
 
+- **Not yet run for real:** `--claude`, `--podcast`, `--online` and fetching by ID have only been tested against stand-ins (no API key or outside network was available where this was built). `--audio` has only been tested with a fake voice command.
+- The reader page uses your browser's voices. On an iPhone, speech stops when the screen locks. For locked-screen listening, use `--audio` files or a read-aloud app with the `.listen.txt`.
 - Scanned PDFs with no text layer need OCR first (`ocrmypdf in.pdf out.pdf`).
-- Equations are skipped rather than read.
-- Tables are skipped. Their legends aren't read.
-- Claude's notes are explanations, not peer review. They're told to stay within the text and to say when they're inferring, but treat them like a knowledgeable colleague's take.
+- Equations and tables are skipped, not read.
+- Reviews with text-heavy figures are the hardest PDFs. Check `--outline`.
+- Claude's notes are explanations, not peer review. They're told to stay within the text and to say when they're inferring.
 
 ## Development
 
@@ -125,4 +129,4 @@ pip install -e ".[dev]"
 pytest                      # builds a synthetic two-column PDF and a JATS fixture
 ```
 
-Code layout: `model.py` (Paper/Section/Figure), `jats.py`, `pdf.py`, `clean.py` (citations and speech), `render.py` (txt/md/json/chapters), `claude.py` (explanation layers), `podcast.py`, `audio.py`, `fetch.py`, `cli.py`.
+Code layout: `model.py` (Paper/Section/Figure), `jats.py`, `pdf.py` and `layout.py` (PDF parsing), `meta.py` (DOI/journal/year), `clean.py` (citations and speech), `render.py` (txt/md/json/chapters), `player.py` (HTML reader), `claude.py` (explanation layers), `podcast.py`, `audio.py`, `fetch.py`, `cli.py`.
