@@ -56,7 +56,8 @@ BOILERPLATE_RE = re.compile(
     r"feature|opinion|commentary|editorial|news\s*&\s*views|brief communication|leading edge|"
     r"open|open access|progress|minireview|mini-review|review article|research paper|original article|"
     r"short report|technical report|methodology|software|correspondence)$|"
-    r"biorxiv preprint|not certified by peer review|no reuse allowed",
+    r"biorxiv preprint|not certified by peer review|no reuse allowed|"
+    r"\b(?:19|20)\d\d\b.{0,12}\b(?:elsevier|inc\.?|ltd\.?|press|society|association)\b|^https?://",
     re.I)
 BOLD_RE = re.compile(r"bold|black|heavy|semibold|demi|-b$|\.b$|,b$|medi|cmbx|cmb\d", re.I)
 
@@ -261,6 +262,12 @@ def _apply_scripts(row: list) -> list:
         text = w["text"]
         prev = out[-1] if out else None
         close = prev is not None and w["x0"] - prev["x1"] < 0.3 * prev["size"]
+        if kind == "sup" and text == "0" and prev is not None and re.search(r"(?:^|[^\d.])[35]$", prev["text"]):
+            merged = dict(prev)                            # a prime drawn as a raised zero: 3′ UTR
+            merged["text"] = prev["text"] + "\u2032"
+            merged["x1"] = max(prev["x1"], w["x1"])
+            out[-1] = merged
+            continue
         if kind == "sup":
             if re.fullmatch(r"[*\u2020\u2021\u00a7\u00b6#,]+", text):
                 continue                                   # footnote and affiliation marks
@@ -1125,7 +1132,28 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     first_page = min(l.page for l in lines) if lines else 0
     p1 = [l for l in lines if l.page == first_page and len(l.text) > 3]
     title_lines: list[Line] = []
-    for big in sorted({round(l.size, 1) for l in p1 if l.size >= body + 1.5}, reverse=True):
+    # A title recorded in the PDF's metadata is trusted when the same words are on page 1.
+    squash = lambda t: re.sub(r"[^a-z0-9]+", "", t.lower())
+    mt = str(meta.get("Title") or "").strip()
+    if 2 <= len(mt.split()) <= 45 and len(mt) > 12 and not re.search(r"\.\.|\.(?:pdf|docx?|indd|tex)$|_", mt):
+        want = squash(mt)
+        for k, l in enumerate(p1):
+            if not want.startswith(squash(l.text)) or len(squash(l.text)) < 6:
+                continue
+            block, got = [l], squash(l.text)
+            for nx in p1[k + 1:]:
+                if len(got) >= len(want):
+                    break
+                if want.startswith(got + squash(nx.text)):
+                    block.append(nx)
+                    got += squash(nx.text)
+                else:
+                    break
+            if len(got) >= 0.9 * len(want):
+                paper.title = _fix_ligatures(_fix_primes(" ".join(x.text for x in block)))
+                title_lines = block
+                break
+    for big in sorted({round(l.size, 1) for l in p1 if l.size >= body + 1.5 and not paper.title}, reverse=True):
         tl = sorted((l for l in p1 if abs(l.size - big) < 0.6), key=lambda l: l.top)
         blocks = [[tl[0]]]
         for l in tl[1:]:
@@ -1135,8 +1163,10 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 blocks.append([l])
         for block in blocks:
             text = " ".join(l.text for l in block)
-            if len(text.split()) >= 3 and not BOILERPLATE_RE.search(text) and \
+            top_size = big == max(round(l.size, 1) for l in p1)
+            if (3 if not top_size else 2) <= len(text.split()) <= 45 and not BOILERPLATE_RE.search(text) and \
                     not re.fullmatch(r"[A-Z\s&:|-]{3,40}", text.strip()) and \
+                    not _looks_like_name(text.strip(" *†‡0123456789,")) and \
                     not (text.count(",") >= 3 and _looks_like_name(text.split(",")[0].strip(" *0123456789"))):
                 paper.title = _fix_ligatures(_fix_primes(text))
                 title_lines = block
@@ -1256,6 +1286,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                         and len(text.split()) > 12:
                     dangling[:] = [t, text, last.page if last else 0, cur, cur_sub,
                                    last.col if last else -1]
+                    heading_since_dangling[0] = False
                 elif resume or (dangling and dangling[0] is t):
                     dangling.clear()
         resume.clear()
@@ -1274,6 +1305,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         caption = None
 
     dropcap: list = []
+    heading_since_dangling = [False]
     skip_block = None
     consumed: set[int] = set()
     by_page: dict[int, list[Line]] = defaultdict(list)
@@ -1400,6 +1432,13 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             else:
                 last = l
                 continue           # stray bold text (figure labels) inside references / legends
+        if level and paper.journal and re.sub(r"\W+", "", text.lower()) == re.sub(r"\W+", "", paper.journal.lower()):
+            last = l
+            continue               # the journal's name, printed as a banner
+        if level and paper.title and len(text) > 12 and \
+                re.sub(r"\W+", "", text.lower()) in re.sub(r"\W+", "", paper.title.lower()):
+            last = l
+            continue               # the title repeated on a later page
         if level:
             # Merge a heading that wraps onto two lines.
             if last is not None and last.kind == "heading" and abs(l.size - last.size) < 0.3 \
@@ -1443,6 +1482,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             else:
                 cur_sub = Section(title=title, kind=cur.kind)
                 cur.subsections.append(cur_sub)
+            heading_since_dangling[0] = True
             l.kind = "heading"
             last = l
             continue
@@ -1489,6 +1529,8 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 r"were|between|into|than|its|their|this|these)$", dangling[1])
             col_top = dangling and l.top < 0.25 * heights[l.page] and \
                 (l.page != dangling[2] or l.col != dangling[5])
+            if heading_since_dangling[0]:
+                open_end = col_top = False     # across a heading, only a lowercase start counts
             if dangling and new_block and (re.match(r"^[a-z(]", text) or open_end or col_top) \
                     and l.page - dangling[2] <= 1 \
                     and not re.match(r"^(?:eLife|mRNA|miRNA|lncRNA|iPSC|e\.g\.)\b", text) \

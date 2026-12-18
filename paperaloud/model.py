@@ -34,6 +34,10 @@ _KIND_KEYWORDS = [
 def classify_heading(title: str) -> str:
     t = title.lower()
     words = len(t.split())
+    if re.search(r"graphical\s+abstract|visual\s+abstract|table\s+of\s+contents", t):
+        return "supplementary"           # a picture, not text to read
+    if re.fullmatch(r"\s*(?:authors?|correspondence|lead contact|affiliations?)\s*", t):
+        return "acknowledgments"
     if re.search(r"summary|abstract", t) and words > 2:
         # "Summary and future directions" is a conclusion, not the abstract.
         if re.search(r"background", t):

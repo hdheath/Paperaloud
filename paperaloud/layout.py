@@ -115,11 +115,12 @@ def xy_order(boxes, gutter: float = MIN_GUTTER, depth: int = 0) -> list[list]:
             groups.append([list(strip), f, sminx, smaxx, 1])
             continue
         g = groups[-1]
-        gf = g[1]
-        for p in pending:
+        gf, gmin, gmax = g[1], g[2], g[3]
+        for p in pending:                 # strips waiting to be placed count as part of the group
             gf = _intersect(gf, p[1])
+            gmin, gmax = min(gmin, p[2]), max(gmax, p[3])
         common = _wide(_intersect(gf, f), gutter)
-        fits_group = any(_interior(iv, g[2], g[3]) or _interior(iv, sminx, smaxx) for iv in common)
+        fits_group = any(_interior(iv, gmin, gmax) or _interior(iv, sminx, smaxx) for iv in common)
         two_sided = any(_interior(iv, sminx, smaxx) for iv in common)
         if fits_group and two_sided and not after_gap:
             for p in pending:
@@ -157,8 +158,20 @@ def xy_order(boxes, gutter: float = MIN_GUTTER, depth: int = 0) -> list[list]:
         absorb(groups[-1], *p)
 
     def rivers_of(g):
-        need = gutter if g[4] >= 3 else 2.5 * gutter
-        return [iv for iv in _wide(g[1], need) if _interior(iv, g[2], g[3])]
+        # A river counts only if several rows have text on both sides of it. One
+        # justified line with a wide word gap, sitting under some short lines, is not
+        # a column break. A very wide river needs less support.
+        strips = _strips(g[0])
+        out = []
+        for iv in _wide(g[1], gutter):
+            if not _interior(iv, g[2], g[3]):
+                continue
+            both = sum(1 for st in strips
+                       if any(w["x1"] <= iv[0] + 0.5 for w in st) and any(w["x0"] >= iv[1] - 0.5 for w in st))
+            if both >= 3 or (both >= 1 and iv[1] - iv[0] >= 2.5 * gutter) or \
+                    (both == 0 and iv[1] - iv[0] >= 2.5 * gutter and len(strips) >= 4):
+                out.append(iv)
+        return out
 
     if len(groups) > 1:
         out, run = [], []
@@ -175,8 +188,6 @@ def xy_order(boxes, gutter: float = MIN_GUTTER, depth: int = 0) -> list[list]:
         return out
 
     g = groups[0]
-    # One or two rows can have a wide gap by chance (justified text); ask for a
-    # clearly wider river before calling that a column break.
     rivers = rivers_of(g)
     if not rivers:
         return [sorted(boxes, key=lambda w: (round(w["bottom"]), w["x0"]))]
