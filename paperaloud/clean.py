@@ -90,20 +90,30 @@ def _strip_lead_ref(p: str) -> str | None:
     end = m.end()
     # Don't let "Figure 3a, P = 0.01" lose its P to the panel-letter pattern.
     stat = re.search(r"[,\s]+([A-Za-z])\s*$", m.group(0))
-    if stat and re.match(r"\s*[=<>≤≥]", p[end:]):
+    if stat and re.match(r"\s*(?:\d|squared)?\s*[=<>≤≥]", p[end:]):
         end = m.start() + stat.start()
-    tail = p[end:]
-    if _POINTER_PART.match(tail.strip()):
-        return ""
     separated = bool(re.search(r"[,;:]\s*$", p[:end]))
-    if tail and not separated and not re.match(r"\s*[,;:]", tail) and not _LOCATION.match(tail.strip()) \
-            and not re.match(r"\s*(?:and\s+)?(?:discussed|described|shown|detailed|for)\b", tail):
-        return None          # the reference is part of a real sentence; keep it all
-    rest = tail.lstrip(" ,;:")
-    rest = re.sub(r"^(?:and\s+)?(?:discussed|described|shown|detailed)\s+(?:below|above|later)$", "", rest)
-    rest = re.sub(r"^for\s+(?:exact\s+values|details|more\s+details|examples?)$", "", rest)
-    if not rest or _LOCATION.match(rest) or re.fullmatch(r"[“\"'‘][^”\"'’]{0,40}[”\"'’]\s*\w*", rest):
+    rest = p[end:]
+    while True:                                   # further references: "... and Table S7, ..."
+        separated = separated or bool(re.match(r"\s*[,;:]", rest))
+        r2 = re.sub(r"^(?:and|&)\s+", "", rest.lstrip(" ,;:"))
+        m2 = _LEAD_REF.match(r2)
+        if not (m2 and m2.group(0).strip()):
+            break
+        separated = separated or bool(re.search(r"[,;:]\s*$", m2.group(0)))
+        rest = r2[m2.end():]
+    rest = rest.strip(" ,;:")
+    for pat in (r"^(?:and\s+)?(?:discussed|described|shown|detailed)\s+(?:below|above|later)$",
+                r"^for\s+(?:exact\s+values|details|more\s+details|examples?)$",
+                r"^(?:and\s+)?(?:see\s+)?(?:the\s+)?[“\"]?\s*(?:Materials\s+and\s+)?Methods\s*[”\"]?(?:\s+section)?$",
+                r"^of\s+this\s+\w+$",
+                r"^clusters?\s+[A-Z]?\d+(?:\s*(?:,|and)\s*[A-Z]?\d+)*$"):
+        rest = re.sub(pat, "", rest)
+    if not rest or _LOCATION.match(rest) or _POINTER_PART.match(rest) \
+            or re.fullmatch(r"[“\"'‘][^”\"'’]{0,40}[”\"'’]\s*\w*", rest):
         return ""
+    if not separated:
+        return None          # the reference is part of a real sentence; keep it all
     return rest
 
 

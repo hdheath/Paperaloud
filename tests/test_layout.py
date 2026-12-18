@@ -86,3 +86,22 @@ def test_author_names():
     assert _looks_like_name("Fergal J. Martin and Adam Frankish")
     assert not _looks_like_name("Key Points") and not _looks_like_name("Results and discussion")
     assert not _looks_like_name("Splicing and translation")
+
+
+def test_heading_above_a_new_layout_goes_with_it():
+    # Top band: a narrow info column beside a wide abstract. Below: a heading in the
+    # left column, then two-column text. The heading must be read after the abstract.
+    info = column("I", 40, 140, 100, 8)
+    abstract = column("ABS", 210, 560, 100, 8)
+    heading = [box("HEAD", 40, 110, 230)]
+    body = column("L", 40, 290, 245, 5) + column("R", 305, 560, 245, 5)
+    got = order(info + abstract + heading + body)
+    assert got.index("ABS7") < got.index("HEAD") < got.index("L0") < got.index("R0")
+
+
+def test_short_last_line_stays_with_its_column():
+    left = column("L", 50, 290, 60, 6)
+    right = column("R", 310, 550, 60, 4)            # right column ends earlier
+    bar = [box("BAR", 50, 550, 150)]
+    got = order(left + right + bar)
+    assert got.index("L5") < got.index("R0") and got.index("R3") < got.index("BAR")

@@ -91,20 +91,70 @@ def xy_order(boxes, gutter: float = MIN_GUTTER, depth: int = 0) -> list[list]:
 
     # Strips, then groups of strips that share a river.
     groups = []      # each: [boxes, free intervals, minx, maxx, number of strips]
+    pending = []     # one-sided strips (a heading, a short last line) not yet placed
+
+    def absorb(g, strip, f, sminx, smaxx):
+        g[0].extend(strip)
+        g[1] = _intersect(g[1], f)
+        g[2], g[3] = min(g[2], sminx), max(g[3], smaxx)
+        g[4] += 1
+
+    prev_bottom = None
     for strip in _strips(boxes):
         f = _free(strip, lo, hi)
         sminx = min(w["x0"] for w in strip)
         smaxx = max(w["x1"] for w in strip)
-        if groups:
-            g = groups[-1]
-            common = _wide(_intersect(g[1], f), gutter)
-            if any(_interior(iv, g[2], g[3]) or _interior(iv, sminx, smaxx) for iv in common):
-                g[0].extend(strip)
-                g[1] = _intersect(g[1], f)
-                g[2], g[3] = min(g[2], sminx), max(g[3], smaxx)
-                g[4] += 1
-                continue
-        groups.append([list(strip), f, sminx, smaxx, 1])
+        stop = min(w["top"] for w in strip)
+        sbottom = max(w["bottom"] for w in strip)
+        # After a clear vertical gap, a strip may open a new layout even if it also
+        # fits the one above (a heading beside the first line of the next column).
+        after_gap = prev_bottom is not None and stop - prev_bottom > 1.2 * (sbottom - stop)
+        prev_bottom = sbottom
+        item = (strip, f, sminx, smaxx)
+        if not groups:
+            groups.append([list(strip), f, sminx, smaxx, 1])
+            continue
+        g = groups[-1]
+        gf = g[1]
+        for p in pending:
+            gf = _intersect(gf, p[1])
+        common = _wide(_intersect(gf, f), gutter)
+        fits_group = any(_interior(iv, g[2], g[3]) or _interior(iv, sminx, smaxx) for iv in common)
+        two_sided = any(_interior(iv, sminx, smaxx) for iv in common)
+        if fits_group and two_sided and not after_gap:
+            for p in pending:
+                absorb(g, *p)
+            pending = []
+            absorb(g, *item)
+        elif fits_group:
+            # Text on one side of the river only. It may belong to this layout or
+            # be the heading of the next one; wait for the next strip to decide.
+            pending.append(item)
+        else:
+            # A new layout starts here. Trailing one-sided strips that share a river
+            # with it (typically a heading) go with the new group.
+            carry = []
+            while pending:
+                p = pending[-1]
+                shared = _wide(_intersect(p[1], f), gutter)
+                if any(_interior(iv, sminx, smaxx) for iv in shared):
+                    carry.insert(0, pending.pop())
+                else:
+                    break
+            for p in pending:
+                absorb(g, *p)
+            pending = []
+            if carry:
+                first = carry[0]
+                ng = [list(first[0]), first[1], first[2], first[3], 1]
+                for p in carry[1:]:
+                    absorb(ng, *p)
+                absorb(ng, *item)
+                groups.append(ng)
+            else:
+                groups.append([list(strip), f, sminx, smaxx, 1])
+    for p in pending:
+        absorb(groups[-1], *p)
 
     def rivers_of(g):
         need = gutter if g[4] >= 3 else 2.5 * gutter

@@ -718,7 +718,8 @@ def _strip_running(lines: list[Line], heights: dict, n_pages: int) -> list[Line]
             continue
         # The same short line at the same height on many pages is page furniture
         # even when it is not at the very edge.
-        if k and len(l.words) <= 20 and len(k) > 5 and \
+        if k and len(l.words) <= 20 and len(k) > 5 and not CAPTION_RE.match(l.text.strip()) \
+                and not TABLE_RE.match(l.text.strip()) and \
                 len(anywhere[(k, round(l.top / 12))] | anywhere.get((k, round(l.top / 12) + 1), set())
                     | anywhere.get((k, round(l.top / 12) - 1), set())) >= repeat:
             continue
@@ -962,6 +963,7 @@ def _drop_false_spaces(page):
     """
     chars = page.chars
     false_keys = set()
+    gaps = []
     for i, c in enumerate(chars):
         if c["text"] != " ":
             continue
@@ -971,11 +973,17 @@ def _drop_false_spaces(page):
             continue
         same_line = min(prev["bottom"], nxt["bottom"]) - max(prev["top"], nxt["top"]) > 0.5 * min(
             prev["bottom"] - prev["top"], nxt["bottom"] - nxt["top"])
-        if same_line and -0.5 * prev["size"] < nxt["x0"] - prev["x1"] < 0.16 * prev["size"]:
+        if not same_line:
+            continue
+        gap = (nxt["x0"] - prev["x1"]) / prev["size"]
+        gaps.append(gap)
+        if -0.5 < gap < 0.16:
             false_keys.add((round(c["x0"], 2), round(c["top"], 2)))
-    n_spaces = sum(1 for c in chars if c["text"] == " ")
-    if len(false_keys) < 10 or len(false_keys) < 0.05 * n_spaces:
+    if len(false_keys) < 10 or len(false_keys) < 0.05 * len(gaps):
         return page                 # none, or so few that they may be genuine tight spaces
+    gaps.sort()
+    if gaps[len(gaps) // 2] < 0.22 or len(false_keys) > 0.45 * len(gaps):
+        return page                 # tightly set type: these small gaps are the real spaces
     return page.filter(lambda o: not (o.get("object_type") == "char" and o.get("text") == " "
                                       and (round(o["x0"], 2), round(o["top"], 2)) in false_keys))
 
@@ -1119,15 +1127,21 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     title_lines: list[Line] = []
     for big in sorted({round(l.size, 1) for l in p1 if l.size >= body + 1.5}, reverse=True):
         tl = sorted((l for l in p1 if abs(l.size - big) < 0.6), key=lambda l: l.top)
-        block = [tl[0]]
+        blocks = [[tl[0]]]
         for l in tl[1:]:
-            if l.top - block[-1].bottom < 2.2 * l.height:
-                block.append(l)
-        text = " ".join(l.text for l in block)
-        if len(text.split()) >= 3 and not BOILERPLATE_RE.search(text) and \
-                not re.fullmatch(r"[A-Z\s&:|-]{3,40}", text.strip()):
-            paper.title = _fix_ligatures(_fix_primes(text))
-            title_lines = block
+            if l.top - blocks[-1][-1].bottom < 2.2 * l.height:
+                blocks[-1].append(l)
+            else:
+                blocks.append([l])
+        for block in blocks:
+            text = " ".join(l.text for l in block)
+            if len(text.split()) >= 3 and not BOILERPLATE_RE.search(text) and \
+                    not re.fullmatch(r"[A-Z\s&:|-]{3,40}", text.strip()) and \
+                    not (text.count(",") >= 3 and _looks_like_name(text.split(",")[0].strip(" *0123456789"))):
+                paper.title = _fix_ligatures(_fix_primes(text))
+                title_lines = block
+                break
+        if paper.title:
             break
     if not paper.title:
         # Thesis / proposal title pages: the title sits above "A proposal submitted ...".
@@ -1260,6 +1274,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         caption = None
 
     dropcap: list = []
+    skip_block = None
     consumed: set[int] = set()
     by_page: dict[int, list[Line]] = defaultdict(list)
     for l in lines:
@@ -1269,6 +1284,19 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         if id(l) in consumed:
             continue          # already taken as part of a figure legend
         text = l.text.strip()
+        if re.fullmatch(r"(?:[A-Za-z] ){3,}[A-Za-z]", text):
+            # Letter-spaced headings: "A B S T R A C T", "a r t i c l e i n f o".
+            text = text.replace(" ", "")
+            if text.lower() in ("articleinfo", "articlehistory"):
+                skip_block = (l.page, l.col)
+                last = l
+                continue
+            l.bold = True
+        if skip_block is not None:
+            if skip_block == (l.page, l.col) and l.size < body - 0.5:
+                last = l
+                continue      # the "article info" box: dates, keywords
+            skip_block = None
         if not text or (l.page, round(l.top)) in title_tops:
             last = l
             continue
