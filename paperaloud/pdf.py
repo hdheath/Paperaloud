@@ -1511,6 +1511,11 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     for l in lines:
         by_page[l.page].append(l)
 
+    # Small print at the foot of a column: a few lines are footnotes, a lot is a text box.
+    foot_words: Counter = Counter()
+    for l in lines:
+        if l.size <= main_body - 0.9 and l.top > 0.72 * heights[l.page]:
+            foot_words[(l.page, l.col)] += len(l.words)
     for idx, l in enumerate(lines):
         body = main_body
         if id(l) in consumed:
@@ -1765,6 +1770,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             continue
 
         if body == main_body and l.size <= main_body - 0.9 and l.top > 0.72 * heights[l.page] \
+                and foot_words.get((l.page, l.col), 999) <= 130 \
                 and not (cur is not None and cur.kind in ("references", "acknowledgments")):
             last = l
             continue               # footnotes under the text: addresses, licence, "published online"
