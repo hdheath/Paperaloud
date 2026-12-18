@@ -469,7 +469,8 @@ def _figure_regions(page) -> list[tuple]:
                                 seen[yy][xx] = True
                                 stack.append((yy, xx))
                 area = (bx1 - bx0 + 1) * (by1 - by0 + 1) * cell * cell
-                if weight >= 60 and area > 0.02 * W * H:
+                rw, rh = (bx1 - bx0 + 1) * cell, (by1 - by0 + 1) * cell
+                if weight >= 60 and area > 0.02 * W * H and min(rw, rh) >= 40:   # not a rule or border
                     regions.append((bx0 * cell - 2, by0 * cell - 2, (bx1 + 1) * cell + 2, (by1 + 1) * cell + 2))
     return regions
 
@@ -578,6 +579,9 @@ def _looks_like_heading(l: Line, body: float, prev: Line | None, nxt: Line | Non
         return 0
     if l.size < body - 0.7:
         return 0   # smaller than the text: a figure label or table cell
+    if re.search(r"[*†‡§¶]|@|\bet al\b", text) or (
+            text.count(",") >= 2 and sum(w[:1].isupper() for w in words) >= 0.7 * len(words)):
+        return 0   # an author list or affiliation line
     if CAPTION_RE.match(text) or TABLE_RE.match(text):
         return 0
     low = re.sub(r"^[\dIVX.\s]+", "", text.lower()).strip(" .:")
@@ -986,6 +990,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 figures[key] = Figure(label=key, caption=text, title=title if len(title) < 200 else "")
         caption = None
 
+    dropcap: list = []
     consumed: set[int] = set()
     by_page: dict[int, list[Line]] = defaultdict(list)
     for l in lines:
@@ -997,6 +1002,9 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         text = l.text.strip()
         if not text or (l.page, round(l.top)) in title_tops:
             last = l
+            continue
+        if len(text) == 1 and text.isupper() and l.size > 1.8 * body:
+            dropcap[:] = [text, l.page]     # a drop capital; rejoin it with the next line
             continue
         if len(text) <= 2 and not text.isalnum() or (len(text) <= 2 and l.size < body - 1):
             continue          # stray glyphs (superscript primes, symbols); keep `last` unchanged
@@ -1136,6 +1144,9 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         # Paragraph breaks: vertical gap or first-line indent.
         indent = last is not None and l.page == last.page and l.col == last.col and \
             l.x0 - last.x0 > body * 0.6 and l.x0 - last.x0 < body * 4 and last.kind != "heading"
+        if dropcap and dropcap[1] == l.page and text[:1].islower() and abs(l.size - body) < 1.5:
+            text = dropcap[0] + text
+            dropcap.clear()
         if new_block or indent:
             flush_para()
             # Resume a paragraph that was interrupted by a page break, box or figure.
@@ -1175,11 +1186,17 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 break
             for sec in s.walk():
                 pool.extend(sec.paragraphs)
+        if not has_standard or any(len(p.split()) >= 80 for p in front[0]):
+            pool = list(front[0])          # reviews: only text above the first heading
         labelled = [p for p in pool if re.match(r"^(?:Abstract|ABSTRACT|Summary|SUMMARY)\b", p)
                     and len(p.split()) >= 40]
+        firsts = [p for p in front[0] if len(p.split()) >= 60 and not _front_matter_junk(p)]
         cand = labelled or [p for p in pool if len(p.split()) >= 80]
-        if cand:
-            paper.abstract = max(cand, key=len)
+        if cand or firsts:
+            # A labelled abstract wins; otherwise the first substantial paragraph above
+            # the first heading; otherwise the longest early paragraph.
+            paper.abstract = max(labelled, key=len) if labelled else \
+                (firsts[0] if firsts else max(cand, key=len))
             for s in sections:      # don't read it twice
                 for sec in s.walk():
                     if paper.abstract in sec.paragraphs:

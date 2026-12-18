@@ -52,13 +52,14 @@ _INVISIBLE = re.compile(r"\s*\u2063(?:\s*[,;\u2013\u2014-]?\s*\u2063)*")
 _FIG_REF = (
     r"(?:Supplementa(?:ry|l)\s+|Extended\s+Data\s+|Appendix\s+|Expanded\s+View\s+)?"
     r"(?:Fig(?:ure)?s?\.?|Tables?|Movies?|Videos?|Data(?:sets?)?|Files?|Notes?|Text)\s*"
-    r"(?:S|EV)?\d+(?:\s?[A-Za-z](?![a-z]))?"
+    r"(?:(?:S|EV)\s?)?\d+(?:\s?[A-Za-z](?![a-z]))?"
     r"(?:\s?[\u2014\u2013-]\s?(?:figure\s+supplements?|source\s+data|video)\s+\d+[A-Za-z]?)?"
     r"(?:\s*(?:[,\u2013\u2014-]|and|&)\s*(?:(?:Fig(?:ure)?s?\.?\s*)?(?:S|EV)?\d+)?(?:\s?[A-Za-z](?![a-z]))?)*"
 )
 _POINTER_PART = re.compile(
     rf"^(?:see\s+|also\s+|and\s+|e\.g\.,?\s*|right\s+|left\s+|top\s+|bottom\s+)*"
-    rf"(?:{_FIG_REF}|(?:Materials\s+and\s+)?Methods|STAR\s+Methods|Experimental\s+Procedures|"
+    rf"(?:{_FIG_REF}|(?:the\s+)?[“\"‘']?\s*(?:Materials\s+and\s+)?Methods\s*[”\"’']?(?:\s+section)?|"
+    rf"STAR\s+Methods|Experimental\s+Procedures|"
     rf"Additional\s+file\s+\d+.*|Dataset\s+EV\d+.*|Supplementary\s+\w+.*|Source\s+data.*|"
     rf"Appendix.*|S\d+\s+(?:Fig|Table|File|Text|Data)\.?)"
     rf"(?:\s+(?:for\s+details|and\s+(?:{_FIG_REF})|in\s+(?:{_FIG_REF})|and\s+data\s+not\s+shown|in\s+(?:Document|File|Text|Dataset|Appendix)\s+S?\d+))*\s*$",
