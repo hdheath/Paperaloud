@@ -1,6 +1,7 @@
 """Shared document model that every parser produces and every renderer consumes."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
@@ -16,6 +17,7 @@ _KIND_KEYWORDS = [
                 "plain language summary", "lay summary", "in brief")),
     ("abstract", ("abstract", "summary")),
     ("introduction", ("introduction", "background")),
+    ("methods", ("usage notes", "data records", "technical validation")),
     ("results", ("results",)),
     ("discussion", ("discussion",)),
     ("conclusion", ("conclusion", "concluding")),
@@ -31,6 +33,12 @@ _KIND_KEYWORDS = [
 
 def classify_heading(title: str) -> str:
     t = title.lower()
+    words = len(t.split())
+    if re.search(r"summary|abstract", t) and words > 2:
+        # "Summary and future directions" is a conclusion, not the abstract.
+        if re.search(r"background", t):
+            return "introduction"
+        return "conclusion" if re.search(r"future|conclu|perspective|outlook|direction", t) else "other"
     # "Results and Discussion" should count as results.
     for kind, keys in _KIND_KEYWORDS:
         if any(k in t for k in keys):

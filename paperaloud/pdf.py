@@ -70,6 +70,9 @@ MAJOR_WORDS = (
     "data availability", "code availability", "significance", "highlights",
     "specific aims", "research strategy", "keywords", "figure legends", "figure captions",
     "supplementary figure legends", "supplementary information", "abbreviations",
+    "background & summary", "background and summary", "data records", "technical validation",
+    "usage notes", "data description", "implementation", "availability and implementation",
+    "main", "main text", "limitations of the study", "resource availability",
     "elife digest", "digest", "author summary", "significance statement", "editor's summary",
     "plain language summary", "lay summary", "in brief", "graphical abstract",
 )
@@ -948,7 +951,32 @@ def _join_lines_raw(lines: list[str], vocab: Counter) -> str:
     return re.sub(r"\s+", " ", out).strip()
 
 
-def _read_pages(path: str, indices: list[int]) -> list[dict]:
+def _drop_false_spaces(page):
+    """Remove space characters that sit between two touching letters.
+
+    Some PDFs carry a space glyph inside words ("r efer ence"); the letters on
+    either side touch, so the space is not a real word gap.
+    """
+    chars = page.chars
+    false_keys = set()
+    for i, c in enumerate(chars):
+        if c["text"] != " ":
+            continue
+        prev = next((chars[j] for j in range(i - 1, max(-1, i - 4), -1) if chars[j]["text"].strip()), None)
+        nxt = next((chars[j] for j in range(i + 1, min(len(chars), i + 4)) if chars[j]["text"].strip()), None)
+        if prev is None or nxt is None:
+            continue
+        same_line = min(prev["bottom"], nxt["bottom"]) - max(prev["top"], nxt["top"]) > 0.5 * min(
+            prev["bottom"] - prev["top"], nxt["bottom"] - nxt["top"])
+        if same_line and -0.5 * prev["size"] < nxt["x0"] - prev["x1"] < 0.1 * prev["size"]:
+            false_keys.add((round(c["x0"], 2), round(c["top"], 2)))
+    if not false_keys:
+        return page
+    return page.filter(lambda o: not (o.get("object_type") == "char" and o.get("text") == " "
+                                      and (round(o["x0"], 2), round(o["top"], 2)) in false_keys))
+
+
+def _read_pages(path: str, indices: list[int], x_tol: float = X_TOL, fix_spaces: bool = False) -> list[dict]:
     """Extract words and figure regions for some pages (runs in a worker process)."""
     logging.getLogger("pdfminer").setLevel(logging.ERROR)
     out = []
@@ -960,17 +988,19 @@ def _read_pages(path: str, indices: list[int]) -> list[dict]:
             try:
                 page = page.dedupe_chars(tolerance=1)
                 regions = _figure_regions(page)
+                if fix_spaces:
+                    page = _drop_false_spaces(page)
                 turned = _sideways_chars(page)
                 if turned:
                     # A landscape page (usually a full-page figure with its legend).
                     chars, direction = turned
-                    ws = _pdf_extract_words(chars, x_tolerance=X_TOL, y_tolerance=2,
+                    ws = _pdf_extract_words(chars, x_tolerance=x_tol, y_tolerance=2,
                                             extra_attrs=["fontname", "size", "non_stroking_color"])
                     regions = [_turn_box(r, direction, page.width, page.height) for r in regions]
                     rec["rotated"] = True
                     rec["width"], rec["height"] = rec["height"], rec["width"]
                 else:
-                    ws = page.extract_words(x_tolerance=X_TOL, y_tolerance=2, use_text_flow=False,
+                    ws = page.extract_words(x_tolerance=x_tol, y_tolerance=2, use_text_flow=False,
                                             extra_attrs=["fontname", "size", "non_stroking_color"])
                 keep = []
                 for w in ws:
@@ -993,7 +1023,7 @@ def _read_pages(path: str, indices: list[int]) -> list[dict]:
     return out
 
 
-def _read_all_pages(path: str, n_pages: int) -> list[dict]:
+def _read_all_pages(path: str, n_pages: int, x_tol: float = X_TOL, fix_spaces: bool = False) -> list[dict]:
     """Read every page, using several processes for long or figure-heavy papers."""
     try:
         workers = int(os.environ.get("PAPERALOUD_WORKERS", "0")) or min(os.cpu_count() or 1, 8)
@@ -1005,11 +1035,25 @@ def _read_all_pages(path: str, n_pages: int) -> list[dict]:
             import concurrent.futures as cf
             # One page per task, so slow figure-heavy pages spread across the workers.
             with cf.ProcessPoolExecutor(max_workers=workers) as ex:
-                parts = list(ex.map(_read_pages, [path] * n_pages, [[k] for k in range(n_pages)]))
+                parts = list(ex.map(_read_pages, [path] * n_pages, [[k] for k in range(n_pages)],
+                                    [x_tol] * n_pages, [fix_spaces] * n_pages))
             return sorted((r for part in parts for r in part), key=lambda r: r["index"])
         except Exception:
             pass                        # fall back to one process
-    return _read_pages(path, list(range(n_pages)))
+    return _read_pages(path, list(range(n_pages)), x_tol, fix_spaces)
+
+
+def _shattered(records: list[dict]) -> float:
+    """Share of words that are stray single letters: a sign that words were split apart."""
+    n = bad = 0
+    for rec in records:
+        for w in rec["words"]:
+            t = w["text"]
+            if t.isalpha():
+                n += 1
+                if len(t) == 1 and t not in "aAI":
+                    bad += 1
+    return bad / n if n > 200 else 0.0
 
 
 def parse_pdf(path, max_pages: int | None = None) -> Paper:
@@ -1021,7 +1065,19 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     with pdfplumber.open(path) as pdf:
         meta = pdf.metadata or {}
         n_pages = len(pdf.pages[:max_pages] if max_pages else pdf.pages)
-    for rec in _read_all_pages(str(path), n_pages):
+    records = _read_all_pages(str(path), n_pages)
+    if _shattered(records) > 0.02:
+        # Words are falling apart ("r efer ence"). Try dropping space glyphs that sit
+        # between touching letters, then a wider gap allowance; keep the cleanest.
+        best = records
+        for kw in ({"fix_spaces": True}, {"x_tol": 2.2}):
+            trial = _read_all_pages(str(path), n_pages, **kw)
+            if _shattered(trial) < 0.6 * _shattered(best):
+                best = trial
+        if best is not records:
+            records = best
+            paper.warnings.append("Broken word spacing in this PDF was repaired.")
+    for rec in records:
         i = rec["index"]
         if rec.get("error"):
             paper.warnings.append(f"page {i + 1}: could not read ({rec['error']})")
@@ -1169,6 +1225,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     caption: tuple[str, list[str], float, Line] | None = None   # (label, lines, size, last line)
     in_table = False
     head_size: dict[int, float] = {}
+    head_style: dict[int, tuple] = {}
     last: Line | None = None
     gaps = [b.top - a.bottom for a, b in zip(lines, lines[1:])
             if a.page == b.page and a.col == b.col and abs(a.size - body) < 0.6
@@ -1303,6 +1360,10 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         if level and not keyword_head and l.bold_prefix and not l.bold and \
                 len(text) - len(l.bold_prefix) > 3:
             level = 0              # a run-in heading with text after it; handled below
+        if keyword_head and l.page == first_page and not sections and text.isupper() and \
+                low in ("method", "methods", "software", "research", "resource", "review"):
+            last = l
+            continue               # the article-type banner ("METHOD"), not a section
         if level and not keyword_head and l.page == first_page and (
                 (paper.authors and paper.authors[0].split()[-1] in text and len(text.split()) <= 14)
                 or (not sections and _looks_like_name(text))):
@@ -1343,6 +1404,8 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 is_major = _style(l) == review_major
             elif cur_size > l.size + 0.5:
                 is_major = False
+            elif _style(l) == head_style.get(id(cur)):
+                is_major = True        # set exactly like the current top-level heading: a sibling
             elif cur.title.lower() in MAJOR_WORDS and l.size <= cur_size + 0.3 and kind == "other":
                 is_major = False
             elif re.match(r"^\d{1,2}\.?\s", text) and not re.match(r"^\d+\.\d", text):
@@ -1352,6 +1415,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             if is_major:
                 cur = Section(title=title, kind=kind)
                 head_size[id(cur)] = l.size
+                head_style[id(cur)] = _style(l)
                 sections.append(cur)
                 cur_sub = None
             else:
