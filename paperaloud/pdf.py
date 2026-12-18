@@ -790,6 +790,7 @@ def _fix_primes(text: str) -> str:
     """PDFs often drop the prime in 3′ UTR (or render it as a separate '0')."""
     text = re.sub(r"\b([35])\s?[09]\s?(?=-)", r"\1′", text)
     text = re.sub(r"\b([35])\s?9\s(?=(?:splice|ss|UTR|end|exon|terminal|cap|most)\b)", r"\1′ ", text)
+    text = re.sub(r"\b([35]) ′(?=[ -])", r"\1′", text)       # prime set in a symbol font
     return _PRIME_FIX.sub(r"\1′ ", text)
 
 
@@ -835,6 +836,34 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
     consumed.add(id(start))
     x0, x1 = start.x0, start.x1
     last = start
+    # Author manuscripts often set the legend title in one size and the legend
+    # itself, starting "(A) ...", in another directly underneath.
+    title_end = start
+    for l in sorted(by_page.get(start.page, []), key=lambda l: l.top):     # a title may wrap
+        if id(l) not in consumed and l is not title_end and abs(l.size - csize) <= 0.2 and \
+                l.font == start.font and abs(l.x0 - start.x0) < 3 and \
+                -1 <= l.top - title_end.bottom < 1.2 * start.height:
+            title_end = l
+    for l in by_page.get(start.page, []):
+        if id(l) in consumed or size_ok(l) or abs(l.x0 - start.x0) >= 3 or \
+                not -1 <= l.top - title_end.bottom < 1.2 * start.height or abs(l.size - csize) > 1.6:
+            continue
+        if re.match(r"\(?[Aa]\)[ ,]|\([Aa][-–,]", l.text.strip()) or \
+                (start.bold and not l.bold and l.size < csize):
+            if title_end is not start:
+                # take the wrapped title lines now, in their own size
+                for t in sorted(by_page.get(start.page, []), key=lambda t: t.top):
+                    if id(t) not in consumed and t.font == start.font and abs(t.size - start.size) <= 0.2 \
+                            and abs(t.x0 - start.x0) < 3 and start.top < t.top <= title_end.top:
+                        got.append(t)
+                        consumed.add(id(t))
+                        x0, x1 = min(x0, t.x0), max(x1, t.x1)
+                last = title_end
+            if title_end.words and title_end.words[-1]["text"][-1:].isalnum():
+                title_end.words[-1] = dict(title_end.words[-1], text=title_end.words[-1]["text"] + ".")
+            csize = l.size
+            small = csize < body - 0.3
+            break
     while True:
         page_lines = by_page.get(last.page, [])
         best = None
