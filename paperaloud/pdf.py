@@ -192,7 +192,7 @@ def _group_lines(page_no, words, tol=2.5) -> list[Line]:
             continue
         chunk = [row[0]]
         for w in row[1:]:
-            if w["x0"] - chunk[-1]["x1"] > max(18, 2.5 * w["size"]):
+            if w["x0"] - max(chunk[-1]["x1"], chunk[-1].get("_gap_x1", 0)) > max(18, 2.5 * w["size"]):
                 out.append(_make_line(page_no, chunk))
                 chunk = [w]
             else:
@@ -275,6 +275,8 @@ def _apply_scripts(row: list) -> list:
             continue
         if kind == "sup":
             if re.fullmatch(r"[*\u2020\u2021\u00a7\u00b6#,]+", text):
+                if out:
+                    out[-1] = dict(out[-1], _gap_x1=max(out[-1].get("_gap_x1", 0), w["x1"]))
                 continue                                   # footnote and affiliation marks
             if _CITE_SUP.fullmatch(text):
                 ptext = prev["text"] if prev else ""
@@ -287,10 +289,14 @@ def _apply_scripts(row: list) -> list:
                 is_number = bool(re.search(r"\d$", ptext)) or ptext.lower() in _UNITS
                 is_symbol = len(ptext) == 1 and ptext.isalpha()   # m6A, x2
                 if not (close and (is_number or is_symbol)):
+                    if out:     # remember the space it took, so the line is not split at the hole
+                        out[-1] = dict(out[-1], _gap_x1=max(out[-1].get("_gap_x1", 0), w["x1"]))
                     continue                               # a citation marker
                 if is_number and not is_symbol and ptext.lower() not in _UNITS and not (
                         re.search(r"(?:^|[^\d.])(?:10|2)$", ptext)
                         or (re.fullmatch(r"\d{1,3}", ptext) and re.fullmatch(r"\d", text))):
+                    if out:
+                        out[-1] = dict(out[-1], _gap_x1=max(out[-1].get("_gap_x1", 0), w["x1"]))
                     continue                               # "0.9" + 22: a citation after a number
                 if is_number and re.fullmatch(r"\d+", text) and not ptext.lower() in _UNITS:
                     text = "^" + text                      # an exponent: 10^5
