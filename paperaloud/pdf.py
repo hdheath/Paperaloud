@@ -52,7 +52,9 @@ BOILERPLATE_RE = re.compile(
     r"email alerting|this article cites \d+ articles|^©|^\(c\) \d{4}|all rights reserved|"
     r"originally published online|terms of service|permissions\s*$|view the article online|"
     r"^(?:reviews?|articles?|research|perspectives?|resource|letters?|reports?|analysis|primer|"
-    r"feature|opinion|commentary|editorial|news\s*&\s*views|brief communication)$|"
+    r"feature|opinion|commentary|editorial|news\s*&\s*views|brief communication|leading edge|"
+    r"progress|minireview|mini-review|review article|research paper|original article|"
+    r"short report|technical report|methodology|software|correspondence)$|"
     r"biorxiv preprint|not certified by peer review|no reuse allowed",
     re.I)
 BOLD_RE = re.compile(r"bold|black|heavy|semibold|demi|-b$|\.b$|,b$|medi|cmbx|cmb\d", re.I)
@@ -509,6 +511,31 @@ def _strip_line_numbers(lines: list[Line], paper: Paper) -> list[Line]:
     return out
 
 
+def _strip_contents_pages(lines: list[Line], paper: Paper) -> list[Line]:
+    """Drop table-of-contents pages (theses, proposals, long reports)."""
+    by_page: dict[int, list[Line]] = defaultdict(list)
+    for l in lines:
+        by_page[l.page].append(l)
+    drop = set()
+    entry = re.compile(r"(?:(?:\.\s?){3,}|…|\s)\s*(?:\d{1,3}(?:\s?[-–]\s?\d{1,3})?|[ivxl]{1,5})$")
+    for page in sorted(by_page):
+        ls = by_page[page]
+        if page > 12 or len(ls) < 4:
+            continue
+        entries = sum(1 for l in ls if re.search(r"(?:\.\s?){4,}", l.text) or (
+            len(l.words) <= 18 and (entry.search(l.text.strip())
+                                    or re.fullmatch(r"[\d.\s-]+", l.text.strip()))))
+        titled = any(re.fullmatch(r"(?:table of )?contents|list of (?:figures|tables)", l.text.strip().lower())
+                     for l in ls)
+        frac = entries / len(ls)
+        if titled or frac >= 0.6 or (page - 1 in drop and frac >= 0.35):
+            drop.add(page)
+    if drop:
+        paper.warnings.append("Skipped the table of contents.")
+        return [l for l in lines if l.page not in drop]
+    return lines
+
+
 def _mark_heading_fonts(lines: list[Line], all_words) -> None:
     """Treat rarely used, non-italic fonts as heading styles.
 
@@ -846,6 +873,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             lines.extend(_order_page(i, ws, widths[i], body, doc_gutters, page_regions.get(i)))
     lines = _strip_running(lines, heights, len(per_page))
     lines = _strip_line_numbers(lines, paper)
+    lines = _strip_contents_pages(lines, paper)
     _mark_heading_fonts(lines, all_words)
 
     # Title: the largest real text on the first page (skipping banners like "REVIEWS").
@@ -1079,6 +1107,10 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
 
         level = 1 if keyword_head else (
             _looks_like_heading(l, body, last, nxt) if new_block or l.bold else 0)
+        if level and not keyword_head and l.page == first_page and paper.authors and \
+                paper.authors[0].split()[-1] in text and len(text.split()) <= 14:
+            last = l
+            continue               # the author line, set in a heading-like style
         if level and not keyword_head and cur is not None and \
                 cur.kind in ("references", "figure_legends", "abstract"):
             if cur.kind == "abstract":
@@ -1186,8 +1218,12 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 break
             for sec in s.walk():
                 pool.extend(sec.paragraphs)
-        if not has_standard or any(len(p.split()) >= 80 for p in front[0]):
-            pool = list(front[0])          # reviews: only text above the first heading
+        if any(len(p.split()) >= 60 for p in front[0]):
+            pool = list(front[0])          # text above the first heading
+        elif not has_standard:
+            # Reviews: look no further than the first section (often under a banner heading).
+            first = next((x for x in sections if x.kind == "other"), None)
+            pool = list(front[0]) + ([p for sec in first.walk() for p in sec.paragraphs][:3] if first else [])
         labelled = [p for p in pool if re.match(r"^(?:Abstract|ABSTRACT|Summary|SUMMARY)\b", p)
                     and len(p.split()) >= 40]
         firsts = [p for p in front[0] if len(p.split()) >= 60 and not _front_matter_junk(p)]
@@ -1225,6 +1261,9 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         # A review: keep its own headings; text before the first one is the introduction.
         opening = [p for p in front[0] if len(p.split()) >= 25 and not _front_matter_junk(p)
                    and abstract_core[:120] not in p and p[:120] not in paper.abstract]
+        while paper.sections and paper.sections[0].kind == "other" and \
+                len(paper.sections[0].all_text().split()) < 40:
+            paper.sections.pop(0)          # title-page lines styled like headings
         if not has_intro and sum(len(p.split()) for p in opening) >= 80:
             paper.sections.insert(0, Section(title="Introduction", kind="introduction",
                                              paragraphs=opening))
