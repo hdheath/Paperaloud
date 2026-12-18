@@ -41,6 +41,12 @@ class Script:
         self.blocks.append(Block(*a, **k))
 
 
+def tidy_title(title: str, speech: bool) -> str:
+    """Titles are read as written, apart from symbols a voice would stumble on (3′ UTR)."""
+    from .clean import speechify
+    return speechify(title).strip() if speech else title
+
+
 def _figure_spoken(fig: Figure, speech: bool) -> str:
     cap = clean_caption(fig.caption, speech=speech)
     return f"{fig.label}. {cap}" if cap else fig.label
@@ -59,7 +65,7 @@ def build_script(paper: Paper, opts: RenderOptions | None = None) -> Script:
 
     sc = Script()
     if paper.title:
-        sc.add("title", paper.title)
+        sc.add("title", tidy_title(paper.title, opts.speech))
     if paper.authors:
         names = paper.authors
         who = names[0] + (" and colleagues" if len(names) > 2 else (f" and {names[1]}" if len(names) == 2 else ""))

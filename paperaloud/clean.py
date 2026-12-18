@@ -251,6 +251,8 @@ def speechify(text: str) -> str:
 
 
 def tidy(text: str) -> str:
+    # "Figure 2 c, d" (panel letters set in another font) -> "Figure 2c, d"
+    text = re.sub(r"\b((?:Fig(?:ure)?s?\.?|Table)\s?S?\d+) ([a-hA-H])(?=\s?[,.;:)–-]|\s(?:and|to|or)\s)", r"\1\2", text)
     for pat, rep in _DEBRIS:
         text = pat.sub(rep, text)
     text = text.strip()
@@ -275,6 +277,12 @@ def clean_caption(caption: str, speech: bool = True) -> str:
     text = re.sub(r"(?<![A-Za-z0-9])\(\s*([A-Ha-h])\s*\)\s*", panel, caption)       # (A) ...
     text = re.sub(r"(?<=[a-z0-9′)])\s+Panel A: ", ". Panel A: ", text, count=1)        # title with no full stop
     text = re.sub(r"(?:(?<=[.;]\s)|^)([A-Ha-h])\s*\|\s*", panel, text)                # a | ...
+    # "A Illustration of ... B Descriptive statistics ...": bare capitals before a capitalised word,
+    # accepted only when A and B are both there.
+    bare = r"(?:(?<=[.;)]\s)|^)([A-H])\s+(?=[A-Z][a-z])"
+    found = [m.group(1) for m in re.finditer(bare, text)]
+    if "A" in found and "B" in found:
+        text = re.sub(bare, panel, text)
     text = re.sub(r"(?<=[.;]\s)([A-H])\s*[.:]\s+(?=[A-Z])", panel, text)              # A. ...
     text = re.sub(r"^([A-H])\s*[.:]\s+(?=[A-Z])", panel, text)
     text = re.sub(r"(?<=[.;]\s)([a-h])\s+(?=[A-Z])", panel, text)                      # a Schematic ...

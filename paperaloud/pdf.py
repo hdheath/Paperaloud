@@ -288,6 +288,10 @@ def _apply_scripts(row: list) -> list:
                 is_symbol = len(ptext) == 1 and ptext.isalpha()   # m6A, x2
                 if not (close and (is_number or is_symbol)):
                     continue                               # a citation marker
+                if is_number and not is_symbol and ptext.lower() not in _UNITS and not (
+                        re.search(r"(?:^|[^\d.])(?:10|2)$", ptext)
+                        or (re.fullmatch(r"\d{1,3}", ptext) and re.fullmatch(r"\d", text))):
+                    continue                               # "0.9" + 22: a citation after a number
                 if is_number and re.fullmatch(r"\d+", text) and not ptext.lower() in _UNITS:
                     text = "^" + text                      # an exponent: 10^5
         if prev is not None and close and (len(text) <= 3 or re.fullmatch(r"[\^\d+\u2212-]+", text)):
@@ -699,7 +703,13 @@ def _body_size(all_words) -> float:
     # References, methods and author lists in small type can outweigh the main
     # text; the main text is the largest size that is still very common.
     rivals = [s for s, k in c.items() if k >= 0.4 * n and top < s <= top + 3]
-    return max(rivals) if rivals else top
+    pick = max(rivals) if rivals else top
+    # The bins are half a point wide; report the exact size most used within the chosen bin.
+    fine = Counter()
+    for w in all_words:
+        if abs(w["size"] - pick) <= 0.26:
+            fine[round(w["size"], 1)] += len(w["text"])
+    return fine.most_common(1)[0][0] if fine else pick
 
 
 def _byline_names(text: str) -> list[str]:
@@ -961,7 +971,8 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
                 l.x0 - last.x1 < 0.8 * csize
             reach = max(2.2 * max(l.height, 6), line_gap + 0.6 * csize) if small else \
                 max(0.9 * l.height, line_gap + 0.6 * csize)
-            below = -1 <= l.top - last.bottom < reach and \
+            # Tight leading plus a raised glyph (a ligature, a prime) can make lines overlap a little.
+            below = -0.35 * csize <= l.top - last.bottom < reach and l.bottom > last.bottom + 2 and \
                 min(l.x1, x1) - max(l.x0, x0) > 0
             if not (same_row or below):
                 continue
