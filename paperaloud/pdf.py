@@ -1,0 +1,909 @@
+"""Heuristic parser for research-paper PDFs.
+
+PDFs have no real structure, only positioned characters, so this module
+rebuilds it in stages:
+
+1. Words with font name and size are extracted from each page.
+2. Column gutters are found per page, so two- and three-column layouts are
+   read column by column. Lines that cross a gutter (titles, wide captions)
+   are kept as full-width lines and split the page into bands.
+3. Running headers, footers and page numbers are dropped.
+4. Lines are classified as headings, figure captions, body text, or small
+   in-figure / table text (dropped).
+5. Body lines are joined into paragraphs, with hyphenation repaired.
+
+JATS XML is always more accurate. Use this when only a PDF is available.
+"""
+from __future__ import annotations
+
+import re
+import statistics
+import unicodedata
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+
+import logging
+
+import pdfplumber
+
+logging.getLogger("pdfminer").setLevel(logging.ERROR)
+
+from .model import Figure, Paper, Section, classify_heading
+
+_DEBUG = False
+X_TOL = 1.0          # word gap tolerance; the default (3) glues words together in many PDFs
+
+CAPTION_RE = re.compile(
+    r"^(?:Supplementary\s+|Extended\s+Data\s+|Appendix\s+)?(?:Figure|Fig\.?|FIGURE|FIG\.?)\s*"
+    r"(S?\d{1,2}[A-Za-z]?)(?:\s*[.:|]|\s+(?=[A-Z(])|\s*$)"
+)
+TABLE_RE = re.compile(r"^(?:Supplementary\s+)?(?:Table|TABLE)\s+S?\d+\b")
+NUMBERED_HEADING_RE = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,2}\.?|[IVX]{1,4}\.)\s+[A-Z]")
+DOI_LINE_RE = re.compile(r"^(?:DOI|doi|https?://)\S*[:\s]*\S*$")
+BOILERPLATE_RE = re.compile(
+    r"open access|research article|submit your next manuscript|check for updates|"
+    r"creative commons|this article is licensed|reprints and permissions|"
+    r"continued on next page|figure supplement is available|downloaded from|"
+    r"^received:|^accepted:|^published:|^editor:|^copyright|^citation:|^competing interests:$|"
+    r"access the most recent version|published by cold spring harbor|issn \d{4}-|"
+    r"email alerting|this article cites \d+ articles|^©|^\(c\) \d{4}|all rights reserved|"
+    r"originally published online|terms of service|permissions\s*$|view the article online",
+    re.I)
+BOLD_RE = re.compile(r"bold|black|heavy|semibold|demi|-b$|\.b$|,b$|medi", re.I)
+
+MAJOR_WORDS = (
+    "abstract", "summary", "introduction", "background", "results", "discussion",
+    "conclusion", "conclusions", "methods", "materials and methods", "references",
+    "acknowledgments", "acknowledgements", "experimental procedures", "star methods",
+    "supplementary", "supporting information", "author contributions", "funding",
+    "results and discussion", "method details", "online methods", "bibliography",
+    "literature cited", "competing interests", "declaration of interests",
+    "data availability", "code availability", "significance", "highlights",
+    "specific aims", "research strategy", "keywords", "figure legends", "figure captions",
+    "supplementary figure legends", "supplementary information", "abbreviations",
+    "elife digest", "digest", "author summary", "significance statement", "editor's summary",
+    "plain language summary", "lay summary", "in brief", "graphical abstract",
+)
+
+
+@dataclass
+class Line:
+    page: int
+    top: float
+    bottom: float
+    x0: float
+    x1: float
+    words: list = field(default_factory=list)
+    size: float = 0.0
+    font: str = ""
+    bold: bool = False          # whole line bold
+    bold_prefix: str = ""       # run-in bold heading at line start, if any
+    col: int = -1               # -1 = full width
+    fig: float = 0.0            # fraction of words inside a drawing
+    run: int = 1                # length of the same-style run this line belongs to
+    kind: str = "body"
+
+    @property
+    def text(self) -> str:
+        return " ".join(w["text"] for w in self.words)
+
+    @property
+    def height(self) -> float:
+        return self.bottom - self.top
+
+
+def _norm(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s)
+    return s.replace("\u00ad", "")
+
+
+def _is_bold(font: str) -> bool:
+    name = font.split("+", 1)[-1]
+    return bool(BOLD_RE.search(name))
+
+
+def _make_line(page_no, words) -> Line:
+    words = sorted(words, key=lambda w: w["x0"])
+    sizes = [round(w["size"], 1) for w in words for _ in range(max(1, len(w["text"])))]
+    fonts = Counter()
+    for w in words:
+        fonts[w["fontname"]] += len(w["text"])
+    ln = Line(page=page_no, top=min(w["top"] for w in words), bottom=max(w["bottom"] for w in words),
+              x0=words[0]["x0"], x1=max(w["x1"] for w in words), words=words)
+    ln.size = Counter(sizes).most_common(1)[0][0]
+    ln.fig = sum(1 for w in words if w.get("fig")) / len(words)
+    ln.font = fonts.most_common(1)[0][0]
+    bold_flags = [_is_bold(w["fontname"]) for w in words]
+    ln.bold = all(bold_flags)
+    if bold_flags and bold_flags[0] and not ln.bold:
+        k = 0
+        while k < len(words) and bold_flags[k]:
+            k += 1
+        prefix = " ".join(w["text"] for w in words[:k])
+        rest = words[k]["text"] if k < len(words) else ""
+        if 1 <= k <= 14 and (re.search(r"[.:]$", prefix) or (k >= 2 and rest[:1].isupper())):
+            ln.bold_prefix = prefix
+    return ln
+
+
+def _group_lines(page_no, words, tol=2.5) -> list[Line]:
+    """Group words that share a baseline into lines."""
+    words = sorted(words, key=lambda w: (round(w["bottom"], 0), w["x0"]))
+    rows: list[list] = []
+    for w in words:
+        placed = False
+        for row in rows[-4:]:
+            ref = row[0]
+            if abs(w["bottom"] - ref["bottom"]) <= tol and abs(w["size"] - ref["size"]) < 1.6:
+                row.append(w)
+                placed = True
+                break
+        if not placed:
+            rows.append([w])
+    out = []
+    for row in rows:
+        # A big horizontal gap inside a row means two separate items (e.g. table cells).
+        row.sort(key=lambda w: w["x0"])
+        chunk = [row[0]]
+        for w in row[1:]:
+            if w["x0"] - chunk[-1]["x1"] > max(18, 2.5 * w["size"]):
+                out.append(_make_line(page_no, chunk))
+                chunk = [w]
+            else:
+                chunk.append(w)
+        out.append(_make_line(page_no, chunk))
+    return out
+
+
+def _find_gutters(words, width, body_size) -> list[float]:
+    """Return x positions of column gutters on a page (empty = single column)."""
+    body = [w for w in words if abs(w["size"] - body_size) <= 1.2 and len(w["text"]) > 1]
+    if len(body) < 60:
+        return []
+    W = int(width) + 1
+    cover = [0] * W
+    for w in body:
+        for x in range(max(0, int(w["x0"])), min(W, int(w["x1"]) + 1)):
+            cover[x] += 1
+    lo, hi = int(width * 0.22), int(width * 0.78)
+    limit = max(2, int(0.015 * len(body)))
+    gutters = []
+    x = lo
+    while x < hi:
+        if cover[x] <= limit:
+            start = x
+            while x < hi and cover[x] <= limit:
+                x += 1
+            if x - start >= 5:
+                mid = (start + x) / 2
+                left = sum(1 for w in body if w["x1"] <= mid)
+                right = sum(1 for w in body if w["x0"] >= mid)
+                if left >= 0.15 * len(body) and right >= 0.15 * len(body):
+                    gutters.append(mid)
+        x += 1
+    # Merge gutters that are close together.
+    merged = []
+    for g in gutters:
+        if merged and g - merged[-1] < 40:
+            continue
+        merged.append(g)
+    return merged
+
+
+def _rows(words, tol=2.5) -> list[list]:
+    """Group words that share a baseline (across the whole page width)."""
+    rows: list[list] = []
+    for w in sorted(words, key=lambda w: (w["bottom"], w["x0"])):
+        for row in rows[-6:]:
+            if abs(w["bottom"] - row[0]["bottom"]) <= tol and abs(w["size"] - row[0]["size"]) < 1.6:
+                row.append(w)
+                break
+        else:
+            rows.append([w])
+    return rows
+
+
+def _order_page(page_no, words, width, body_size, doc_gutters=None) -> list[Line]:
+    sizes = Counter()
+    for w in words:
+        sizes[round(w["size"] * 2) / 2] += len(w["text"])
+    page_size = sizes.most_common(1)[0][0] if sizes else body_size
+    gutters = _find_gutters(words, width, page_size)
+    if not gutters and doc_gutters:
+        # Figure-heavy page with little text: reuse the document's column layout
+        # if the body text on this page respects it.
+        body = [w for w in words if abs(w["size"] - body_size) <= 1.2]
+        ok = []
+        for g in doc_gutters:
+            crossing = sum(1 for w in body if w["x0"] < g - 1 and w["x1"] > g + 1)
+            left = sum(1 for w in body if w["x1"] <= g)
+            right = sum(1 for w in body if w["x0"] >= g)
+            if body and crossing <= max(2, 0.03 * len(body)) and left and right:
+                ok.append(g)
+        gutters = ok
+    if not gutters:
+        lines = _group_lines(page_no, words)
+        return sorted(lines, key=lambda l: (l.top, l.x0))
+
+    # A row is full-width if a word crosses a gutter, or if the text on both
+    # sides of the gutter is closer together than a normal column gap
+    # (a wide caption or title that happens to break near the gutter).
+    rows = _rows(words)
+    for row in rows:
+        row.sort(key=lambda w: w["x0"])
+
+    def side_gap(row, g):
+        left = [w for w in row if w["x1"] <= g + 1]
+        right = [w for w in row if w["x0"] >= g - 1]
+        if left and right:
+            return right[0]["x0"] - max(w["x1"] for w in left)
+        return None
+
+    typical = {}
+    for g in gutters:
+        gs = [side_gap(r, g) for r in rows if len(r) > 3
+              and not any(w["x0"] < g - 1 and w["x1"] > g + 1 for w in r)]
+        gs = [x for x in gs if x is not None and x > 0]
+        gs.sort()
+        typical[g] = gs[len(gs) // 4] if gs else 10.0
+        if _DEBUG:
+            print("gutter", g, "typical gap", typical[g], gs[:10])
+
+    span_words, col_words = [], defaultdict(list)
+    for row in rows:
+        span = False
+        for g in gutters:
+            if any(w["x0"] < g - 1 and w["x1"] > g + 1 for w in row):
+                span = True
+                break
+            gap = side_gap(row, g)
+            if gap is not None and gap < 0.6 * typical[g]:
+                span = True
+                break
+        if span:
+            span_words.extend(row)
+        else:
+            for w in row:
+                col_words[sum(1 for g in gutters if w["x0"] >= g)].append(w)
+    spans = _group_lines(page_no, span_words) if span_words else []
+    for s in spans:
+        s.col = -1
+    col_lines = []
+    for col, ws in col_words.items():
+        for ln in _group_lines(page_no, ws):
+            ln.col = col
+            col_lines.append(ln)
+    # Reading order: split the page into vertical bands at each full-width line;
+    # within a band read column 0 top-to-bottom, then column 1, and so on.
+    spans.sort(key=lambda l: l.top)
+    ordered = []
+    cuts = [s.top for s in spans] + [float("inf")]
+    prev = -1.0
+    remaining = sorted(col_lines, key=lambda l: (l.top, l.x0))
+    for i, cut in enumerate(cuts):
+        band = [l for l in remaining if prev <= l.top < cut]
+        remaining = [l for l in remaining if not (prev <= l.top < cut)]
+        band.sort(key=lambda l: (l.col, l.top, l.x0))
+        ordered.extend(band)
+        if i < len(spans):
+            ordered.append(spans[i])
+            prev = spans[i].top
+    ordered.extend(remaining)
+    return ordered
+
+
+def _figure_regions(page) -> list[tuple]:
+    """Find areas of a page that are drawings (vector figures or images).
+
+    Graphic objects are painted onto a coarse grid; connected areas holding many
+    objects (or a large image) are treated as figures, and text inside them is
+    dropped as in-figure labels.
+    """
+    W, H = float(page.width), float(page.height)
+    objs = []
+    try:
+        for o in page.curves + page.rects + page.lines:
+            w, h = o["x1"] - o["x0"], o["bottom"] - o["top"]
+            if w * h > 0.5 * W * H:
+                continue                      # page background / frame
+            if h < 2 and w > 0.45 * W:
+                continue                      # horizontal rules
+            if w < 2 and h > 0.45 * H:
+                continue                      # vertical rules
+            objs.append((o["x0"], o["top"], o["x1"], o["bottom"], 1))
+        for im in page.images:
+            w, h = im["x1"] - im["x0"], im["bottom"] - im["top"]
+            if w * h > 0.015 * W * H:
+                objs.append((im["x0"], im["top"], im["x1"], im["bottom"], 40))
+    except Exception:
+        return []
+    if not objs:
+        return []
+    cell = 6.0
+    nx, ny = int(W / cell) + 2, int(H / cell) + 2
+    grid = [[0] * nx for _ in range(ny)]
+    for x0, t, x1, b, wt in objs:
+        for gy in range(max(0, int(t / cell)), min(ny, int(b / cell) + 1)):
+            row = grid[gy]
+            for gx in range(max(0, int(x0 / cell)), min(nx, int(x1 / cell) + 1)):
+                row[gx] += wt
+    seen = [[False] * nx for _ in range(ny)]
+    regions = []
+    for y in range(ny):
+        for x in range(nx):
+            if grid[y][x] and not seen[y][x]:
+                stack, cells, weight = [(y, x)], 0, 0
+                seen[y][x] = True
+                bx0, by0, bx1, by1 = x, y, x, y
+                while stack:
+                    cy, cx = stack.pop()
+                    cells += 1
+                    weight += grid[cy][cx]
+                    bx0, by0, bx1, by1 = min(bx0, cx), min(by0, cy), max(bx1, cx), max(by1, cy)
+                    for dy in (-1, 0, 1):
+                        for dx in (-1, 0, 1):
+                            yy, xx = cy + dy, cx + dx
+                            if 0 <= yy < ny and 0 <= xx < nx and grid[yy][xx] and not seen[yy][xx]:
+                                seen[yy][xx] = True
+                                stack.append((yy, xx))
+                area = (bx1 - bx0 + 1) * (by1 - by0 + 1) * cell * cell
+                if weight >= 60 and area > 0.02 * W * H:
+                    regions.append((bx0 * cell - 2, by0 * cell - 2, (bx1 + 1) * cell + 2, (by1 + 1) * cell + 2))
+    return regions
+
+
+def _in_regions(w, regions) -> bool:
+    cx, cy = (w["x0"] + w["x1"]) / 2, (w["top"] + w["bottom"]) / 2
+    return any(x0 <= cx <= x1 and t <= cy <= b for x0, t, x1, b in regions)
+
+
+def _strip_line_numbers(lines: list[Line], paper: Paper) -> list[Line]:
+    """Remove manuscript line numbers (common in bioRxiv preprints)."""
+    starts = [l for l in lines if len(l.words) > 1 and re.fullmatch(r"\d{1,4}", l.words[0]["text"])]
+    if len(starts) < 0.3 * len(lines) or len(starts) < 30:
+        return lines
+    out = []
+    for l in lines:
+        if re.fullmatch(r"\d{1,4}", l.words[0]["text"]):
+            if len(l.words) == 1:
+                continue
+            l.words = l.words[1:]
+            l.x0 = l.words[0]["x0"]
+            l.bold = all(_is_bold(w["fontname"]) for w in l.words)
+        out.append(l)
+    paper.warnings.append("Manuscript line numbers were detected and removed.")
+    return out
+
+
+def _mark_heading_fonts(lines: list[Line], all_words) -> None:
+    """Treat rarely used, non-italic fonts as heading styles.
+
+    Many publisher PDFs use subset fonts with names like "AdvPSHN-H" that say
+    nothing about weight, so a font that appears in under 4% of the text and is
+    used for whole short lines is treated like bold.
+    """
+    chars = Counter()
+    for w in all_words:
+        chars[w["fontname"]] += len(w["text"])
+    total = sum(chars.values()) or 1
+    rare = {f for f, n in chars.items() if n / total < 0.04
+            and not re.search(r"ital|obliq|it$|-i$|math|symbol|cmmi|cmsy", f.split("+")[-1], re.I)}
+    for l in lines:
+        if not l.bold and len(l.words) <= 16 and all(w["fontname"] in rare for w in l.words) \
+                and l.font in rare and chars[l.font] > 20:
+            l.bold = True
+
+
+def _body_size(all_words) -> float:
+    c = Counter()
+    for w in all_words:
+        c[round(w["size"] * 2) / 2] += len(w["text"])
+    return c.most_common(1)[0][0] if c else 10.0
+
+
+def _strip_running(lines: list[Line], heights: dict, n_pages: int) -> list[Line]:
+    def key(l):
+        t = re.sub(r"\d+", "#", l.text.lower())
+        return re.sub(r"\s+", " ", t).strip()
+
+    edge = []
+    for l in lines:
+        h = heights[l.page]
+        if l.top < 0.085 * h or l.bottom > 0.925 * h:
+            edge.append(l)
+    counts = Counter(key(l) for l in edge)
+    thresh = max(2, int(0.25 * n_pages))
+    out = []
+    for l in lines:
+        h = heights[l.page]
+        at_edge = l.top < 0.085 * h or l.bottom > 0.925 * h
+        if at_edge and (counts[key(l)] >= thresh or re.fullmatch(r"[\d\s|.\-–of]+", l.text.strip())):
+            continue
+        if at_edge and re.search(r"\b(page|pp?\.)\s*\d+|\d+\s+of\s+\d+|doi\.org|©|copyright", l.text, re.I) \
+                and len(l.text.split()) < 25:
+            continue
+        out.append(l)
+    return out
+
+
+def _looks_like_heading(l: Line, body: float, prev: Line | None, nxt: Line | None) -> int:
+    """Return 0 (not a heading), 1 (major section) or 2 (subsection)."""
+    text = l.text.strip()
+    words = text.split()
+    if not words or len(words) > 16 or len(text) < 3 or not re.search(r"[A-Za-z]{3,}", text):
+        return 0
+    if BOILERPLATE_RE.search(text):
+        return 0
+    if CAPTION_RE.match(text) or TABLE_RE.match(text):
+        return 0
+    low = re.sub(r"^[\dIVX.\s]+", "", text.lower()).strip(" .:")
+    if text.endswith(",") or text.endswith(";"):
+        return 0
+    if low in MAJOR_WORDS:
+        # Must look set apart: bold, bigger, all caps, or on its own.
+        if l.bold or l.size >= body + 0.4 or text.isupper() or len(words) <= 4:
+            return 1
+    bigger = l.size >= body + 0.9
+    styled = l.bold or (text.isupper() and len(words) <= 8)
+    if not (bigger or styled):
+        return 0
+    if text.endswith(".") and not styled and len(words) > 6:
+        return 0
+    if not re.match(r"^[\dIVX]|^[A-Z(]|^[α-ω]|^[a-z]+[A-Z0-9]", text):
+        return 0
+    if nxt is None:
+        return 0
+    if len(nxt.words) < 5 and not (nxt.bold and nxt.size >= body - 1) and not nxt.bold_prefix \
+            and not (nxt.font == l.font and abs(nxt.size - l.size) < 0.3):
+        return 0   # headings are followed by text; figure labels are followed by more labels
+    if sum(c.isalpha() for c in text) < 0.5 * len(text.replace(" ", "")):
+        return 0   # equations, numbers
+    if nxt is not None and nxt.size < body - 1.5 and nxt.size < l.size - 2:
+        return 0   # probably a label inside a figure
+    if getattr(l, "run", 1) >= 4:
+        return 0   # four or more lines in the same style form a paragraph (e.g. a bold abstract)
+    if bigger and l.size >= body + 2.5 and len(words) <= 8:
+        return 1
+    return 2
+
+
+_PRIME_FIX = re.compile(
+    r"\b([35])(?:\s?[09])?\s(?=(?:UTRs?|untranslated|ends?|leaders?|terminal|terminus|termini|"
+    r"splice|cap|regions?|flanking|most|isoforms?|extensions?|truncat\w*|RACE|seq|tags?|"
+    r"tails?|exons?|sites?|bias|biased|coverage|processing)\b)")
+
+
+def _fix_primes(text: str) -> str:
+    """PDFs often drop the prime in 3′ UTR (or render it as a separate '0')."""
+    text = re.sub(r"\b([35])\s?[09]\s?(?=-)", r"\1′", text)
+    text = re.sub(r"\b([35])\s?9\s(?=(?:splice|ss|UTR|end|exon|terminal|cap|most)\b)", r"\1′ ", text)
+    return _PRIME_FIX.sub(r"\1′ ", text)
+
+
+def _readable(text: str) -> bool:
+    """Reject fragments that are figure labels, table cells or equations."""
+    words = text.split()
+    letters = sum(c.isalpha() for c in text)
+    if letters < 0.55 * len(text.replace(" ", "")):
+        return False
+    if len(words) < 6 and not re.search(r"[.!?:)]$", text):
+        return False
+    return True
+
+
+def _join_lines(lines: list[str], vocab: Counter) -> str:
+    return _fix_primes(_join_lines_raw(lines, vocab))
+
+
+def _join_lines_raw(lines: list[str], vocab: Counter) -> str:
+    out = ""
+    for ln in lines:
+        ln = ln.strip()
+        if not ln:
+            continue
+        if not out:
+            out = ln
+            continue
+        m = re.search(r"(\w+)-$", out)
+        if m and re.match(r"^[a-z]", ln):
+            first = re.match(r"^(\w+)", ln).group(1)
+            joined = m.group(1) + first
+            hyph = m.group(1) + "-" + first
+            # Keep the hyphen only if the hyphenated form is used elsewhere in the paper.
+            if vocab[hyph.lower()] > vocab[joined.lower()]:
+                out = out + ln
+            else:
+                out = out[:-1] + ln
+        else:
+            out = out + " " + ln
+    return re.sub(r"\s+", " ", out).strip()
+
+
+def parse_pdf(path, max_pages: int | None = None) -> Paper:
+    paper = Paper(source_format="pdf")
+    all_words, per_page, widths, heights = [], [], {}, {}
+    page_regions: dict[int, list] = {}
+    cap_page: dict[str, int] = {}
+    with pdfplumber.open(path) as pdf:
+        meta = pdf.metadata or {}
+        pages = pdf.pages[:max_pages] if max_pages else pdf.pages
+        for i, page in enumerate(pages):
+            try:
+                page = page.dedupe_chars(tolerance=1)
+                ws = page.extract_words(x_tolerance=X_TOL, y_tolerance=2,
+                                        extra_attrs=["fontname", "size"], use_text_flow=False)
+                regions = _figure_regions(page)
+                page_regions[i] = regions
+                for w in ws:
+                    w["fig"] = bool(regions) and _in_regions(w, regions)
+            except Exception as e:  # damaged page
+                paper.warnings.append(f"page {i + 1}: could not read ({e})")
+                ws = []
+            ws = [w for w in ws if w.get("upright", True)]
+            for w in ws:
+                w["text"] = _norm(re.sub(r"\(cid:\d+\)", "", w["text"]))
+            ws = [w for w in ws if w["text"].strip()]
+            per_page.append(ws)
+            all_words.extend(ws)
+            widths[i], heights[i] = page.width, page.height
+    if not all_words:
+        paper.warnings.append("No text layer found. This PDF may be a scan; run OCR first "
+                              "(for example `ocrmypdf in.pdf out.pdf`).")
+        return paper
+
+    # Publisher cover sheets ("Downloaded from ...", "Email alerting service") come first.
+    if per_page:
+        p0 = " ".join(w["text"] for w in per_page[0]).lower()
+        markers = sum(m in p0 for m in ("downloaded from", "email alerting", "this article cites",
+                                         "most recent version", "terms of service", "permissions",
+                                         "subscribe to", "creative commons license", "references"))
+        if markers >= 3 and len(per_page) > 2:
+            all_words = [w for ws in per_page[1:] for w in ws]
+            per_page[0] = []
+            paper.warnings.append("Skipped a publisher cover page.")
+
+    body = _body_size(all_words)
+    vocab = Counter(w["text"].lower().strip(".,;:()[]") for w in all_words)
+
+    gutter_sets = Counter()
+    for i, ws in enumerate(per_page):
+        g = _find_gutters(ws, widths[i], body) if ws else []
+        if g:
+            gutter_sets[tuple(round(x / 4) * 4 for x in g)] += 1
+    doc_gutters = list(gutter_sets.most_common(1)[0][0]) if gutter_sets else None
+
+    lines: list[Line] = []
+    for i, ws in enumerate(per_page):
+        if ws:
+            lines.extend(_order_page(i, ws, widths[i], body, doc_gutters))
+    lines = _strip_running(lines, heights, len(per_page))
+    lines = _strip_line_numbers(lines, paper)
+    _mark_heading_fonts(lines, all_words)
+
+    # Title: the largest text on page 1 (ignoring tiny fragments).
+    p1 = [l for l in lines if l.page == 0 and len(l.text) > 3]
+    if p1:
+        big = max(l.size for l in p1)
+        if big >= body + 2:
+            tl = [l for l in p1 if abs(l.size - big) < 0.6]
+            tl.sort(key=lambda l: l.top)
+            # Only the first contiguous block of title-sized lines.
+            block = [tl[0]]
+            for l in tl[1:]:
+                if l.top - block[-1].bottom < 2.2 * l.height:
+                    block.append(l)
+            paper.title = _fix_primes(" ".join(l.text for l in block))
+    if not paper.title and meta.get("Title") and len(str(meta["Title"])) > 15:
+        paper.title = str(meta["Title"]).strip()
+    if meta.get("Author"):
+        paper.authors = [a.strip() for a in re.split(r";|,| and ", str(meta["Author"])) if a.strip()]
+    title_tops = {(l.page, round(l.top)) for l in p1 if paper.title and l.text in paper.title
+                  and l.size >= body + 2}
+
+    # Style runs: consecutive lines in the same font and size with normal spacing.
+    def same_style(a, b):
+        return a.page == b.page and a.font == b.font and abs(a.size - b.size) < 0.3 and \
+            0 <= b.top - a.bottom < 1.6 * max(a.height, 1) and a.col == b.col
+    i = 0
+    while i < len(lines):
+        j = i
+        while j + 1 < len(lines) and same_style(lines[j], lines[j + 1]):
+            j += 1
+        for k in range(i, j + 1):
+            lines[k].run = j - i + 1
+        i = j + 1
+
+    # Walk the lines in reading order and build sections, paragraphs and captions.
+    sections: list[Section] = []
+    figures: dict[str, Figure] = {}
+    front: list[list[str]] = [[]]
+    cur: Section | None = None
+    cur_sub: Section | None = None
+    para: list[str] = []
+    caption: tuple[str, list[str], float, Line] | None = None   # (label, lines, size, last line)
+    in_table = False
+    head_size: dict[int, float] = {}
+    last: Line | None = None
+    gaps = [b.top - a.bottom for a, b in zip(lines, lines[1:])
+            if a.page == b.page and a.col == b.col and abs(a.size - body) < 0.6
+            and abs(b.size - body) < 0.6 and 0 <= b.top - a.bottom < body * 2]
+    line_gap = statistics.median(gaps) if gaps else body * 0.3
+
+    def target() -> Section | None:
+        return cur_sub or cur
+
+    dangling: list = []         # [section, text, page] of a paragraph cut off by a page/column break
+    resume: list = []           # section to put the current paragraph back into
+
+    def flush_para():
+        nonlocal para
+        if para:
+            text = _join_lines(para, vocab)
+            t = resume[0] if resume else target()
+            if t is None:
+                front[-1].append(text)
+            elif text and (t.kind == "references" or _readable(text) or resume):
+                t.paragraphs.append(text)
+                if t.kind != "references" and not re.search(r"[.!?:;)\]\"”’]$", text) \
+                        and len(text.split()) > 12:
+                    dangling[:] = [t, text, last.page if last else 0, cur, cur_sub,
+                                   last.col if last else -1]
+                elif resume or (dangling and dangling[0] is t):
+                    dangling.clear()
+        resume.clear()
+        para = []
+
+    def flush_caption():
+        nonlocal caption
+        if caption:
+            label, cl, _, _ = caption
+            text = _join_lines(cl, vocab)
+            text = CAPTION_RE.sub("", text, count=1).strip(" .:|")
+            key = "Figure " + label
+            if key not in figures or len(text) > len(figures[key].caption):
+                title = re.split(r"(?<=[a-z0-9)])\.\s", text, maxsplit=1)[0]
+                figures[key] = Figure(label=key, caption=text, title=title if len(title) < 200 else "")
+        caption = None
+
+    for idx, l in enumerate(lines):
+        text = l.text.strip()
+        if not text or (l.page, round(l.top)) in title_tops:
+            last = l
+            continue
+        if len(text) <= 2 and not text.isalnum() or (len(text) <= 2 and l.size < body - 1):
+            continue          # stray glyphs (superscript primes, symbols); keep `last` unchanged
+        nxt = lines[idx + 1] if idx + 1 < len(lines) else None
+        new_block = (last is None or l.page != last.page or l.col != last.col
+                     or l.top - last.bottom > line_gap + body * 0.55 or l.top < last.top - 5)
+
+        # Continue an open caption.
+        # A heading that wraps onto further lines.
+        if last is not None and last.kind == "heading" and not caption and target() is not None \
+                and not para and not target().paragraphs and not target().subsections \
+                and l.font == last.font and abs(l.size - last.size) < 0.3 and l.page == last.page \
+                and 0 <= l.top - last.bottom < 1.2 * l.height and len(target().title.split()) < 20 \
+                and last.text.lower().strip(" .:") not in MAJOR_WORDS:
+            t = target()
+            t.title = _fix_primes(t.title + " " + text)
+            if t is cur and not cur_sub:
+                t.kind = classify_heading(t.title)
+            l.kind = "heading"
+            last = l
+            continue
+
+        if caption:
+            label, cl, csize, cl_last = caption
+            if l.page == cl_last.page and l.bottom <= cl_last.top + 1 and \
+                    (l.size < body - 0.3 or len(l.words) < 6 or l.fig > 0.5):
+                continue      # figure text read out of order (above the caption); skip it
+            size_ok = abs(l.size - csize) <= 0.4 or \
+                (csize < body - 0.3 and l.size < body - 0.3 and abs(l.size - csize) <= 1.0)
+            same_flow = l.page == cl_last.page and size_ok and \
+                0 <= l.top - cl_last.bottom < 2.2 * max(l.height, 6) and \
+                (l.col == cl_last.col or l.col == -1 or cl_last.col == -1)
+            # A caption row that was split at the column gutter.
+            same_flow = same_flow or (l.page == cl_last.page and size_ok and l.col != cl_last.col
+                                      and abs(l.top - cl_last.top) < 2)
+            # A caption that runs onto the next page.
+            same_flow = same_flow or (l.page == cl_last.page + 1 and size_ok and
+                                      cl_last.bottom > 0.8 * heights[cl_last.page] and
+                                      l.top < 0.25 * heights[l.page] and l.size < body - 0.3)
+            if same_flow and not CAPTION_RE.match(text) and not (abs(csize - body) < 0.4 and new_block
+                                                                 and _looks_like_heading(l, body, last, nxt)):
+                cl.append(text)
+                caption = (label, cl, csize, l)
+                last = l
+                continue
+            flush_caption()
+
+        m = CAPTION_RE.match(text)
+        if m and l.size <= body + 0.5 and \
+                (new_block or l.size < body - 0.3 or _is_bold(l.words[0]["fontname"])):
+            flush_para()
+            caption = (m.group(1).upper() if m.group(1)[0] == "s" else m.group(1), [text], l.size, l)
+            cap_page.setdefault("Figure " + caption[0], (l.page, l.top))
+            in_table = False
+            last = l
+            continue
+        if TABLE_RE.match(text) and new_block:
+            flush_para()
+            in_table = True
+            last = l
+            continue
+        if in_table:
+            if abs(l.size - body) < 0.4 and new_block and len(text.split()) > 6:
+                in_table = False
+            else:
+                last = l
+                continue
+
+        low = re.sub(r"^[\dIVX.\s]+", "", text.lower()).strip(" .:")
+        keyword_head = low in MAJOR_WORDS and new_block and l.size >= body - 3 and \
+            (l.bold or l.size >= body + 0.4 or text.isupper() or len(text.split()) <= 4)
+
+        # Drop small text (in-figure labels, footnotes, table cells) and lone glyphs.
+        if l.fig > 0.5 and len(l.words) < 9 and not keyword_head:
+            last = l
+            continue          # a label inside a figure
+        in_refs = cur is not None and cur.kind == "references" and not cur_sub
+        if not keyword_head and len(text) <= 2:
+            last = l
+            continue
+        if not keyword_head and l.size < body - 1.2 and not (in_refs and l.size >= body - 3.5):
+            last = l
+            continue
+        if DOI_LINE_RE.match(text) or (BOILERPLATE_RE.search(text) and
+                                       (len(text.split()) < 20 or re.match(r"^(?:©|\(c\))", text)
+                                        or re.search(r"ISSN|www\.", text))):
+            last = l
+            continue
+
+        level = 1 if keyword_head else (
+            _looks_like_heading(l, body, last, nxt) if new_block or l.bold else 0)
+        if level and not keyword_head and cur is not None and \
+                cur.kind in ("references", "figure_legends", "abstract"):
+            if cur.kind == "abstract":
+                level = 0          # abstracts have no subsections; styled lines are text
+            else:
+                last = l
+                continue           # stray bold text (figure labels) inside references / legends
+        if level:
+            # Merge a heading that wraps onto two lines.
+            if last is not None and last.kind == "heading" and abs(l.size - last.size) < 0.3 \
+                    and l.font == last.font and last.text.lower().strip(" .:") not in MAJOR_WORDS \
+                    and l.top - last.bottom < l.height * 1.2 and target() is not None and not para \
+                    and not target().paragraphs and not target().subsections and not keyword_head:
+                t = target()
+                t.title = t.title + " " + text
+                if t is cur and not cur_sub:
+                    t.kind = classify_heading(t.title)
+                l.kind = "heading"
+                last = l
+                continue
+            flush_para()
+            title = re.sub(r"^(?:\d{1,2}(?:\.\d{1,2}){0,2}\.?|[IVX]{1,4}\.)\s+", "", text).strip(" .:")
+            if title.isupper() and title.lower() in MAJOR_WORDS:
+                title = title.capitalize()
+            kind = classify_heading(title)
+            cur_size = head_size.get(id(cur), 0) if cur else 0
+            if keyword_head or cur is None:
+                is_major = True
+            elif cur_size > l.size + 0.5:
+                is_major = False
+            elif cur.title.lower() in MAJOR_WORDS and l.size <= cur_size + 0.3 and kind == "other":
+                is_major = False
+            elif re.match(r"^\d{1,2}\.?\s", text) and not re.match(r"^\d+\.\d", text):
+                is_major = True
+            else:
+                is_major = level == 1 and l.size >= cur_size - 0.3
+            if is_major:
+                cur = Section(title=title, kind=kind)
+                head_size[id(cur)] = l.size
+                sections.append(cur)
+                cur_sub = None
+            else:
+                cur_sub = Section(title=title, kind=cur.kind)
+                cur.subsections.append(cur_sub)
+            l.kind = "heading"
+            last = l
+            continue
+
+        # Run-in bold heading ("Polysome profiling. We measured ...").
+        if l.bold_prefix and new_block and cur is not None and cur.kind not in ("references",):
+            flush_para()
+            title = l.bold_prefix.strip(" .:")
+            cur_sub = Section(title=title, kind=cur.kind)
+            cur.subsections.append(cur_sub)
+            rest = text[len(l.bold_prefix):].strip()
+            para = [rest] if rest else []
+            last = l
+            continue
+
+        # Paragraph breaks: vertical gap or first-line indent.
+        indent = last is not None and l.page == last.page and l.col == last.col and \
+            l.x0 - last.x0 > body * 0.6 and l.x0 - last.x0 < body * 4 and last.kind != "heading"
+        if new_block or indent:
+            flush_para()
+            # Resume a paragraph that was interrupted by a page break, box or figure.
+            open_end = dangling and re.search(
+                r"\b(?:the|a|an|of|and|or|in|to|with|for|by|on|at|from|that|which|as|is|are|was|"
+                r"were|between|into|than|its|their|this|these)$", dangling[1])
+            col_top = dangling and l.top < 0.25 * heights[l.page] and \
+                (l.page != dangling[2] or l.col != dangling[5])
+            if dangling and new_block and (re.match(r"^[a-z(]", text) or open_end or col_top) \
+                    and l.page - dangling[2] <= 1 \
+                    and not re.match(r"^(?:eLife|mRNA|miRNA|lncRNA|iPSC|e\.g\.)\b", text) \
+                    and abs(l.size - body) < 0.6:
+                sec, prev_text, _, saved_cur, saved_sub, _ = dangling
+                if sec.paragraphs and sec.paragraphs[-1] == prev_text:
+                    sec.paragraphs.pop()
+                    resume[:] = [sec]
+                    cur, cur_sub = saved_cur, saved_sub   # back to the main text flow
+                    para = [prev_text]
+                    dangling.clear()
+        para.append(text)
+        l.kind = "body"
+        last = l
+
+    flush_para()
+    flush_caption()
+
+    # Abstract: a section titled Abstract/Summary, else the longest front-matter paragraph.
+    for s in sections:
+        if s.kind == "abstract" and s.paragraphs:
+            paper.abstract = " ".join(s.paragraphs)
+            break
+    if not paper.abstract:
+        # Front matter, plus anything in untitled/odd sections before the first real section.
+        pool = list(front[0])
+        for s in sections:
+            if s.kind != "other":
+                break
+            for sec in s.walk():
+                pool.extend(sec.paragraphs)
+        labelled = [p for p in pool if re.match(r"^(?:Abstract|ABSTRACT|Summary|SUMMARY)\b", p)
+                    and len(p.split()) >= 40]
+        cand = labelled or [p for p in pool if len(p.split()) >= 80]
+        if cand:
+            paper.abstract = max(cand, key=len)
+            for s in sections:      # don't read it twice
+                for sec in s.walk():
+                    if paper.abstract in sec.paragraphs:
+                        sec.paragraphs.remove(paper.abstract)
+    paper.sections = [s for s in sections if s.kind != "abstract" or not paper.abstract
+                      or " ".join(s.paragraphs) != paper.abstract]
+    paper.sections = [s for s in paper.sections
+                      if s.subsections or sum(len(p.split()) for p in s.paragraphs) >= 15
+                      or (s.paragraphs and s.kind in ("references", "acknowledgments"))]
+    first_known = next((i for i, s in enumerate(paper.sections) if s.kind != "other"), None)
+    if first_known:
+        lead = paper.sections[:first_known]
+        if sum(len(x.all_text().split()) for x in lead) < 250:
+            paper.sections = paper.sections[first_known:]
+    paper.abstract = re.sub(r"^(abstract|summary)[\s.:]+", "", paper.abstract, flags=re.I)
+    paper.figures = sorted(figures.values(), key=_fig_sort_key)
+    for f in paper.figures:
+        if f.label in cap_page:
+            pg, top = cap_page[f.label]
+            f.page = pg
+            regs = page_regions.get(pg) or []
+            if regs:
+                # Prefer drawings above the caption; otherwise take them all.
+                above = [r for r in regs if r[3] <= top + 5] or regs
+                f.bbox = [min(r[0] for r in above), min(r[1] for r in above),
+                          max(r[2] for r in above), max(r[3] for r in above)]
+
+    found = [s for s in paper.sections if s.kind != "other"]
+    if not found:
+        paper.warnings.append("No standard section headings recognised; the paper is shown as "
+                              "untitled blocks. The JATS XML version will be more accurate.")
+    if paper.sections and not any(s.kind == "references" for s in paper.sections):
+        paper.warnings.append("No References section found; citations may remain in the text.")
+    return paper
+
+
+def _fig_sort_key(f: Figure):
+    num = f.label.split()[-1]
+    supp = num.upper().startswith("S")
+    digits = re.sub(r"\D", "", num) or "0"
+    return (supp, int(digits), num)

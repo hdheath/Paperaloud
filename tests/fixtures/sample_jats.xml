@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic JATS article for tests. The content is made up. -->
+<pmc-articleset>
+<article xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:mml="http://www.w3.org/1998/Math/MathML" article-type="research-article">
+  <front>
+    <journal-meta><journal-title-group><journal-title>Journal of Test Biology</journal-title></journal-title-group></journal-meta>
+    <article-meta>
+      <article-id pub-id-type="doi">10.0000/test.2026.001</article-id>
+      <title-group><article-title>Isoform-specific translation of long-read transcripts in A549 cells</article-title></title-group>
+      <contrib-group>
+        <contrib contrib-type="author"><name><surname>Heath</surname><given-names>Harrison</given-names></name></contrib>
+        <contrib contrib-type="author"><name><surname>Doe</surname><given-names>Jane</given-names></name></contrib>
+        <contrib contrib-type="author"><name><surname>Roe</surname><given-names>Richard</given-names></name></contrib>
+      </contrib-group>
+      <pub-date pub-type="epub"><year>2026</year></pub-date>
+      <abstract>
+        <sec><title>Background</title><p>Alternative 3′ UTRs change how mRNAs are translated <xref ref-type="bibr" rid="b1">1</xref>.</p></sec>
+        <sec><title>Results</title><p>We measured ribosome association for ~12,000 isoforms (<xref ref-type="fig" rid="f1">Fig. 1</xref>).</p></sec>
+      </abstract>
+    </article-meta>
+  </front>
+  <body>
+    <sec>
+      <title>Introduction</title>
+      <p>Messenger RNA isoforms differ in their 5′ and 3′ ends <xref ref-type="bibr" rid="b1">1</xref>,<xref ref-type="bibr" rid="b2">2</xref>. Polysome profiling separates mRNAs by ribosome load (<xref ref-type="bibr" rid="b3">Arava et al., 2003</xref>).</p>
+    </sec>
+    <sec>
+      <title>Results</title>
+      <sec>
+        <title>Long reads resolve full-length isoforms</title>
+        <p>Isoforms with longer 3′ UTRs were less polysome-associated (<xref ref-type="fig" rid="f1">Figure 1A</xref>; P &lt; 0.01, n = 3).</p>
+        <fig id="f1">
+          <label>Figure 1</label>
+          <caption><title>Polysome association by isoform.</title>
+            <p>(A) Fraction of reads in heavy polysomes for short and long 3′ UTR isoforms. (B) Example gene <italic>ACTB</italic>.</p></caption>
+          <graphic xlink:href="f1.jpg"/>
+        </fig>
+      </sec>
+    </sec>
+    <sec>
+      <title>Discussion</title>
+      <p>These results suggest the 3′ UTR tunes translation <xref ref-type="bibr" rid="b4">4</xref>.</p>
+    </sec>
+    <sec sec-type="methods">
+      <title>Materials and Methods</title>
+      <p>Cells were grown at 37°C with 10 µM drug.</p>
+    </sec>
+  </body>
+  <back>
+    <ref-list><title>References</title><ref id="b1"><mixed-citation>Ref one.</mixed-citation></ref></ref-list>
+  </back>
+</article>
+</pmc-articleset>

@@ -1,0 +1,92 @@
+"""Shared document model that every parser produces and every renderer consumes."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field, asdict
+from typing import Optional
+
+# Canonical section kinds, so renderers and the CLI can skip or reorder them.
+KINDS = (
+    "figure_legends", "digest", "abstract", "introduction", "results", "discussion", "conclusion",
+    "methods", "references", "acknowledgments", "supplementary", "other",
+)
+
+_KIND_KEYWORDS = [
+    ("figure_legends", ("figure legends", "figure captions")),
+    ("digest", ("digest", "author summary", "significance statement", "editor's summary",
+                "plain language summary", "lay summary", "in brief")),
+    ("abstract", ("abstract", "summary")),
+    ("introduction", ("introduction", "background")),
+    ("results", ("results",)),
+    ("discussion", ("discussion",)),
+    ("conclusion", ("conclusion", "concluding")),
+    ("methods", ("method", "materials", "experimental procedures", "star methods",
+                 "experimental design", "procedures")),
+    ("references", ("references", "bibliography", "literature cited", "works cited")),
+    ("acknowledgments", ("acknowledg", "funding", "author contributions",
+                         "competing interests", "declaration of interests",
+                         "conflict of interest", "data availability", "code availability")),
+    ("supplementary", ("supplement", "supporting information")),
+]
+
+
+def classify_heading(title: str) -> str:
+    t = title.lower()
+    # "Results and Discussion" should count as results.
+    for kind, keys in _KIND_KEYWORDS:
+        if any(k in t for k in keys):
+            return kind
+    return "other"
+
+
+@dataclass
+class Figure:
+    label: str                 # e.g. "Figure 2"
+    caption: str               # full legend text
+    title: str = ""            # the bold first sentence of the legend, if separable
+    explanation: Optional[str] = None   # filled in by the Claude layer
+    page: Optional[int] = None          # 0-based PDF page holding the figure (PDF input only)
+    bbox: Optional[list] = None         # [x0, top, x1, bottom] of the drawing, if found
+
+
+@dataclass
+class Section:
+    title: str
+    kind: str = "other"
+    paragraphs: list[str] = field(default_factory=list)
+    subsections: list["Section"] = field(default_factory=list)
+    intro: Optional[str] = None         # filled in by the Claude layer
+
+    def all_text(self) -> str:
+        parts = list(self.paragraphs)
+        for s in self.subsections:
+            parts.append(s.all_text())
+        return "\n\n".join(p for p in parts if p)
+
+    def walk(self):
+        yield self
+        for s in self.subsections:
+            yield from s.walk()
+
+
+@dataclass
+class Paper:
+    title: str = ""
+    authors: list[str] = field(default_factory=list)
+    journal: str = ""
+    year: str = ""
+    doi: str = ""
+    abstract: str = ""
+    sections: list[Section] = field(default_factory=list)
+    figures: list[Figure] = field(default_factory=list)
+    source_format: str = ""     # "jats" or "pdf"
+    overview: Optional[str] = None      # filled in by the Claude layer
+    warnings: list[str] = field(default_factory=list)
+
+    def figure(self, number: str) -> Optional[Figure]:
+        for f in self.figures:
+            if f.label.split()[-1].rstrip(".").lower() == number.lower():
+                return f
+        return None
+
+    def to_dict(self) -> dict:
+        return asdict(self)

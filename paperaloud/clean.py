@@ -1,0 +1,216 @@
+"""Turn paper text into text that sounds right when read aloud.
+
+Two jobs:
+* remove things a listener does not need (citations, figure-panel pointers,
+  URLs, leftover PDF debris), and
+* rewrite notation a text-to-speech voice reads badly (3' UTR, ~, ±, µM, et al.).
+"""
+from __future__ import annotations
+
+import re
+
+# --- citations -----------------------------------------------------------
+
+_AUTHOR = r"[A-Z][A-Za-z'\u2019\-]+(?:\s(?:van|von|de|der|da|di|le|la)\s[A-Z][A-Za-z'\-]+)?"
+_YEAR = r"(?:19|20)\d{2}[a-z]?"
+_ONE_CITE = (
+    rf"(?:e\.g\.,?\s*|see\s+(?:also\s+)?|reviewed\s+in\s+|cf\.\s*)?"
+    rf"{_AUTHOR}(?:\s+(?:et\s*al\.?|and\s+{_AUTHOR}|&\s+{_AUTHOR}))?,?\s+{_YEAR}"
+    rf"(?:\s*,\s*{_YEAR})*"
+)
+_YEAR_END = re.compile(rf"(?:\b{_YEAR}|\bin press|\bsubmitted|\bunpublished(?: data)?|"
+                       rf"\bpersonal communication)\s*$", re.I)
+_PAREN = re.compile(r"\s?[(\[]([^()\[\]]{3,400})[)\]]")
+
+
+def _is_author_year_group(inner: str) -> bool:
+    parts = [p.strip() for p in re.split(r";", inner) if p.strip()]
+    if not parts:
+        return False
+    for p in parts:
+        p = re.sub(r"^(?:e\.g\.,?|see(?: also)?|reviewed in|cf\.|for (?:a )?review(?:s)?,? see)\s*", "", p, flags=re.I)
+        if len(p) > 120 or not re.search(r"[A-Z]", p) or not _YEAR_END.search(p):
+            return False
+    return True
+
+
+def _drop_author_year(text: str) -> str:
+    return _PAREN.sub(lambda m: "" if _is_author_year_group(m.group(1)) else m.group(0), text)
+
+
+# Bare numeric citations: [1], [1,2], [3-5], [1–3, 7]
+_BRACKET_NUM = re.compile(r"\s?\[\s*\d{1,3}(?:\s*[,\u2013\u2014-]\s*\d{1,3})*\s*\]")
+# Parenthesised numbers in numbered-citation journals: (1, 2), (12–14). Only
+# when the paper otherwise looks numbered (decided by caller).
+_PAREN_NUM = re.compile(r"\s?\(\s*\d{1,3}(?:\s*[,\u2013\u2014-]\s*\d{1,3})*\s*\)")
+# Superscript citation digits glued to words: "cancer.12,13" or "cancer12–14"
+_SUPER_NUM = re.compile(r"(?<=[a-z\)\.,])(\d{1,3}(?:[,\u2013\u2014-]\d{1,3})+)(?=[\s.,;]|$)")
+_INVISIBLE = re.compile(r"\s*\u2063(?:\s*[,;\u2013\u2014-]?\s*\u2063)*")
+
+# --- pointers to figures and supplements ---------------------------------
+
+_FIG_REF = (
+    r"(?:Supplementa(?:ry|l)\s+|Extended\s+Data\s+|Appendix\s+|Expanded\s+View\s+)?"
+    r"(?:Fig(?:ure)?s?\.?|Tables?|Movies?|Videos?|Data(?:sets?)?|Files?|Notes?|Text)\s*"
+    r"(?:S|EV)?\d+(?:\s?[A-Za-z](?![a-z]))?"
+    r"(?:\s?[\u2014\u2013-]\s?(?:figure\s+supplements?|source\s+data|video)\s+\d+[A-Za-z]?)?"
+    r"(?:\s*(?:[,\u2013\u2014-]|and|&)\s*(?:(?:Fig(?:ure)?s?\.?\s*)?(?:S|EV)?\d+)?(?:\s?[A-Za-z](?![a-z]))?)*"
+)
+_POINTER_PART = re.compile(
+    rf"^(?:see\s+|also\s+|and\s+|e\.g\.,?\s*|right\s+|left\s+|top\s+|bottom\s+)*"
+    rf"(?:{_FIG_REF}|(?:Materials\s+and\s+)?Methods|STAR\s+Methods|Experimental\s+Procedures|"
+    rf"Additional\s+file\s+\d+.*|Dataset\s+EV\d+.*|Supplementary\s+\w+.*|Source\s+data.*|"
+    rf"Appendix.*|S\d+\s+(?:Fig|Table|File|Text|Data)\.?)"
+    rf"(?:\s+(?:for\s+details|and\s+(?:{_FIG_REF})|in\s+(?:{_FIG_REF})|and\s+data\s+not\s+shown|in\s+(?:Document|File|Text|Dataset|Appendix)\s+S?\d+))*\s*$",
+    re.I,
+)
+
+
+def _is_cite_part(p: str) -> bool:
+    p = re.sub(r"^(?:e\.g\.,?|see(?: also)?|reviewed in|cf\.|for (?:a )?reviews?,? see|and)\s*", "", p.strip(), flags=re.I)
+    if re.fullmatch(rf"{_YEAR}(?:\s*,\s*{_YEAR})*", p):
+        return True            # "...; 2004)" continuing the previous author
+    return len(p) <= 120 and bool(re.search(r"[A-Z]", p)) and bool(_YEAR_END.search(p))
+
+
+def _drop_parentheticals(text: str) -> str:
+    """Remove citation and figure-pointer parts of each parenthetical; keep real content."""
+    def fix(m):
+        inner = m.group(1)
+        parts = [p.strip() for p in re.split(r";|,(?=\s*(?:see\s)?(?:Fig|Figure|Table|Supp|Additional|Methods))", inner)]
+        keep = [p for p in parts if p and not _POINTER_PART.match(p) and not _is_cite_part(p)]
+        if len(keep) == len([p for p in parts if p]):
+            return m.group(0)
+        return f" ({'; '.join(keep)})" if keep else ""
+    return _PAREN.sub(fix, text)
+
+
+_URL = re.compile(r"\s?(?:https?://|www\.)\S+|\s?doi:\s*\S+|\s?\b10\.\d{4,9}/\S+")
+
+# --- speech normalisation ------------------------------------------------
+
+_SPEECH = [
+    (re.compile(r"\b([35])\s?(?:0|\u2032|'|\u2019|\u02b9)\s?(?=[- ]?(?:UTRs?|untranslated|ends?|terminal|terminus|termini|regions?|splice|cap|leader|flank|most|to|-|ss\b|SS\b|RACE|seq|biased|tag|tails?|exons?|sites?))"), r"\1-prime "),
+    (re.compile(r"\b([35])\s?(?:\u2032|'|\u2019)"), r"\1-prime"),
+    (re.compile(r"\bet\s*al\.(?=\s+[A-Z])"), "and colleagues."),
+    (re.compile(r"\bet\s*al\.?(?=\s|,|;|\)|$|\.)"), "and colleagues"),
+    (re.compile(r"\be\.g\.,?"), "for example,"),
+    (re.compile(r"\bi\.e\.,?"), "that is,"),
+    (re.compile(r"\bvs?\.(?=\s)"), "versus"),
+    (re.compile(r"\bcf\.\s"), "compare "),
+    (re.compile(r"\bapprox\.\s"), "approximately "),
+    (re.compile(r"\bresp\.\s"), "respectively "),
+    (re.compile(r"\bFigs?\.\s?(?=\d)"), "Figure "),
+    (re.compile(r"\bEqs?\.\s?(?=\d)"), "Equation "),
+    (re.compile(r"\bRef\.\s?(?=\d)"), "reference "),
+    (re.compile(r"\s?~\s?(?=\d)"), " about "),
+    (re.compile(r"\s?\u2248\s?"), " approximately "),
+    (re.compile(r"\s?\u00b1\s?"), " plus or minus "),
+    (re.compile(r"\s?\u2264\s?"), " less than or equal to "),
+    (re.compile(r"\s?\u2265\s?"), " greater than or equal to "),
+    (re.compile(r"(?<=\s)<\s?(?=[\d.])"), "less than "),
+    (re.compile(r"(?<=\s)>\s?(?=[\d.])"), "greater than "),
+    (re.compile(r"\s?\u00d7\s?(?=\d)"), " times "),
+    (re.compile(r"(?<=\d)\s?\u00d7(?=\s|$)"), "-fold"),
+    (re.compile(r"(?<=\d)\s?\u00b0C\b"), " degrees Celsius"),
+    (re.compile(r"(?<=\d)\s?(?:\u00b5|\u03bc)M\b"), " micromolar"),
+    (re.compile(r"(?<=\d)\s?nM\b"), " nanomolar"),
+    (re.compile(r"(?<=\d)\s?mM\b"), " millimolar"),
+    (re.compile(r"(?<=\d)\s?(?:\u00b5|\u03bc)g\b"), " micrograms"),
+    (re.compile(r"(?<=\d)\s?(?:\u00b5|\u03bc)[lL]\b"), " microliters"),
+    (re.compile(r"(?<=\d)\s?(?:\u00b5|\u03bc)m\b"), " micrometers"),
+    (re.compile(r"(?<=\d)\s?ng\b"), " nanograms"),
+    (re.compile(r"(?<=\d)\s?kb\b"), " kilobases"),
+    (re.compile(r"(?<=\d)\s?nt\b"), " nucleotides"),
+    (re.compile(r"(?<=\d)\s?bp\b"), " base pairs"),
+    (re.compile(r"\b(?:\u00b5|\u03bc)(?=[gLlMm]\b)"), "micro"),
+    (re.compile(r"(?<=\d)\s?%"), " percent"),
+    (re.compile(r"\bp\s?<\s?"), "p less than "),
+    (re.compile(r"\bP\s?<\s?"), "P less than "),
+    (re.compile(r"\bp\s?=\s?"), "p equals "),
+    (re.compile(r"(?<=\d)\s?[\u2013\u2014](?=\d)"), " to "),
+    (re.compile(r"\bn\s?=\s?(?=\d)"), "n equals "),
+    (re.compile(r"\bR\s?2\b|\bR\u00b2"), "R squared"),
+    (re.compile(r"\blog\s?2\b|\blog\u2082"), "log 2"),
+    (re.compile(r"\u2192"), " to "),
+    (re.compile(r"\s?/\s?(?=(?:mL|ml|L|kg|g|h|min|s|day|cell|cells)\b)"), " per "),
+]
+
+_GREEK = {"α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "ε": "epsilon", "κ": "kappa",
+          "λ": "lambda", "σ": "sigma", "τ": "tau", "ω": "omega", "Δ": "delta", "χ": "chi"}
+
+_DEBRIS = [
+    (re.compile(r"\(\s*[,;\s]*\)"), ""),          # empty parens left after removal
+    (re.compile(r"\[\s*[,;\s]*\]"), ""),
+    (re.compile(r"\(\s*[;,]\s*"), "("),
+    (re.compile(r"\s*[;,]\s*\)"), ")"),
+    (re.compile(r"\s+([,.;:!?])"), r"\1"),
+    (re.compile(r"([,;])\1+"), r"\1"),
+    (re.compile(r"\.\s*\.(?!\.)"), "."),
+    (re.compile(r"\s{2,}"), " "),
+    (re.compile(r"\(\s+"), "("),
+    (re.compile(r"\s+\)"), ")"),
+    (re.compile(r"\b(\w+)- (?=[a-z])"), r"\1-"),   # "isoform- specific" from line wraps
+    (re.compile(r"\b(cis|trans|in|ex|de|non|pre|post|anti|co|re|self)\s-(?=[a-z])", re.I), r"\1-"),
+]
+
+
+def looks_numbered(text: str) -> bool:
+    """Does the paper cite by number rather than author-year?"""
+    nums = len(_BRACKET_NUM.findall(text)) + len(_PAREN_NUM.findall(text))
+    years = len(re.findall(rf"\(\s*{_AUTHOR}[^()]{{0,40}}{_YEAR}", text))
+    return nums > 8 and nums > years
+
+
+def strip_citations(text: str, numbered: bool = False) -> str:
+    text = _INVISIBLE.sub("", text)
+    text = _drop_parentheticals(text)
+    # Author-year citations inside a sentence: "as shown by Smith et al. (2020)" -> keep the name.
+    text = re.sub(rf"(\bet\s*al\.?)\s*\(\s*{_YEAR}(?:\s*[,;]\s*{_YEAR})*\s*\)", r"\1", text)
+    text = re.sub(rf"({_AUTHOR})\s*\(\s*{_YEAR}\s*\)", r"\1", text)
+    text = _BRACKET_NUM.sub("", text)
+    if numbered:
+        text = _PAREN_NUM.sub("", text)
+        text = _SUPER_NUM.sub("", text)
+    return text
+
+
+def strip_pointers(text: str) -> str:
+    text = _drop_parentheticals(text)
+    text = _URL.sub("", text)
+    return text
+
+
+def speechify(text: str) -> str:
+    for pat, rep in _SPEECH:
+        text = pat.sub(rep, text)
+    for g, name in _GREEK.items():
+        text = re.sub(rf"(?<=\w){g}|{g}(?=\w)", f" {name} ", text)
+        text = text.replace(g, name)
+    return text
+
+
+def tidy(text: str) -> str:
+    for pat, rep in _DEBRIS:
+        text = pat.sub(rep, text)
+    text = text.strip()
+    if text and text[0].islower() and not re.match(r"^(?:[a-z]+[A-Z0-9]|mRNA|lncRNA|miRNA|uORF|siRNA|shRNA|cDNA|tRNA|rRNA|snRNA|circRNA|piRNA|iPSC)", text):
+        text = text[0].upper() + text[1:]
+    return text
+
+
+def clean_for_listening(text: str, numbered: bool = False, speech: bool = True) -> str:
+    """Full pipeline for one paragraph."""
+    text = strip_citations(text, numbered)
+    text = strip_pointers(text)
+    if speech:
+        text = speechify(text)
+    return tidy(text)
+
+
+def clean_caption(caption: str, speech: bool = True) -> str:
+    """Make a figure legend readable: panel letters become 'Panel A:'."""
+    text = re.sub(r"\(\s*([A-H])\s*\)\s*", r" Panel \1: ", caption)
+    text = re.sub(r"(?<=[.;]\s)([A-H])\s*[.:]\s+(?=[A-Z])", r"Panel \1: ", text)
+    text = re.sub(r"^([A-H])\s*[.:]\s+(?=[A-Z])", r"Panel \1: ", text)
+    return clean_for_listening(text, numbered=True, speech=speech)

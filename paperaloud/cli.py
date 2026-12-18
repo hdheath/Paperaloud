@@ -1,0 +1,149 @@
+"""Command-line interface.
+
+    paperaloud paper.pdf                      # -> paper.listen.txt and paper.md
+    paperaloud PMC6739133 --claude            # fetch JATS, add Claude's explanations
+    paperaloud papers/*.pdf -o out/ --split   # one file per section, for chapters
+    paperaloud paper.pdf --outline            # just show what was detected
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+from . import __version__, load
+from .render import DEFAULT_SKIP, RenderOptions, build_script, chapters, to_json, to_markdown, to_text
+
+
+def _slug(s: str, n: int = 60) -> str:
+    s = re.sub(r"[^A-Za-z0-9 _.-]+", "", s).strip().replace(" ", "_")
+    return s[:n] or "paper"
+
+
+def print_outline(paper, out=sys.stdout):
+    print(f"Title:    {paper.title or '(not found)'}", file=out)
+    if paper.authors:
+        print(f"Authors:  {', '.join(paper.authors[:6])}{' ...' if len(paper.authors) > 6 else ''}", file=out)
+    print(f"Source:   {paper.source_format}", file=out)
+    print(f"Abstract: {len(paper.abstract.split())} words", file=out)
+    for s in paper.sections:
+        n = sum(len(p.split()) for p in s.paragraphs)
+        print(f"  [{s.kind:>15}] {s.title}  ({n} words)", file=out)
+        for sub in s.subsections:
+            n = len(sub.all_text().split())
+            print(f"  {'':>17}  - {sub.title}  ({n} words)", file=out)
+    print(f"Figures:  " + (", ".join(f"{f.label} ({len(f.caption.split())} words)" for f in paper.figures)
+                          or "none found"), file=out)
+    for w in paper.warnings:
+        print(f"Note:     {w}", file=out)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(
+        prog="paperaloud",
+        description="Turn research papers (PDF or JATS XML) into clean, sectioned text for listening.")
+    ap.add_argument("inputs", nargs="+", help="PDF or JATS XML files, or a PMCID / PMID / DOI to fetch")
+    ap.add_argument("-o", "--outdir", default=None, help="output folder (default: next to each input)")
+    ap.add_argument("-f", "--format", default="txt,md",
+                    help="comma list of txt, md, json (default: txt,md)")
+    ap.add_argument("--outline", action="store_true", help="print the detected structure and exit")
+    ap.add_argument("--split", action="store_true", help="also write one .txt per top-level section")
+    ap.add_argument("--figures", choices=["inline", "end", "none"], default="inline",
+                    help="where figure descriptions go (default: inline, after first mention)")
+    ap.add_argument("--include-methods", action="store_true", help="read the Methods section too")
+    ap.add_argument("--skip", default=",".join(DEFAULT_SKIP),
+                    help=f"section kinds to leave out (default: {','.join(DEFAULT_SKIP)})")
+    ap.add_argument("--no-speech", action="store_true",
+                    help="keep symbols as written (3′, ±, µM) instead of spelling them out")
+
+    g = ap.add_argument_group("Claude interpretation layer (needs ANTHROPIC_API_KEY)")
+    g.add_argument("--claude", action="store_true", help="add Claude's notes (all layers)")
+    g.add_argument("--layers", default="overview,sections,figures,glossary",
+                   help="which notes: overview, sections, figures, glossary")
+    g.add_argument("--level", choices=["expert", "grad", "general"], default="grad",
+                   help="who the explanations are for (default: grad)")
+    g.add_argument("--figure-images", action="store_true",
+                   help="send each figure image (PDF input) so Claude can describe what it actually shows")
+    g.add_argument("--model", default=None, help="Claude model (default: $PAPERALOUD_MODEL or claude-sonnet-5-5)")
+    g.add_argument("--workers", type=int, default=4, help="parallel Claude requests (default 4)")
+    ap.add_argument("--version", action="version", version=f"paperaloud {__version__}")
+    args = ap.parse_args(argv)
+
+    formats = {f.strip() for f in args.format.split(",") if f.strip()}
+    opts = RenderOptions(skip=tuple(x.strip() for x in args.skip.split(",") if x.strip()),
+                         include_methods=args.include_methods, figures=args.figures,
+                         speech=not args.no_speech)
+    client = None
+    if args.claude:
+        from .claude import Client, DEFAULT_MODEL, ClaudeError
+        try:
+            client = Client(model=args.model or DEFAULT_MODEL)
+        except ClaudeError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+
+    status = 0
+    for src in args.inputs:
+        print(f"Reading {src} ...", file=sys.stderr)
+        try:
+            paper = load(src)
+        except Exception as e:
+            print(f"  error: {e}", file=sys.stderr)
+            status = 1
+            continue
+        if args.outline:
+            print_outline(paper)
+            print()
+            continue
+        if client:
+            from .claude import annotate
+            layers = tuple(x.strip() for x in args.layers.split(",") if x.strip())
+            pdf_path = src if src.lower().endswith(".pdf") else None
+            annotate(paper, client, layers=layers, level=args.level, pdf_path=pdf_path,
+                     use_images=args.figure_images, workers=args.workers,
+                     include_methods=args.include_methods,
+                     log=lambda m: print(m, file=sys.stderr))
+        sc = build_script(paper, opts)
+
+        p = Path(src)
+        base = p.stem if p.exists() else _slug(src)
+        outdir = Path(args.outdir) if args.outdir else (p.parent if p.exists() else Path.cwd())
+        outdir.mkdir(parents=True, exist_ok=True)
+        stem = outdir / base
+        written = []
+        if "txt" in formats:
+            f = stem.with_suffix(".listen.txt")
+            f.write_text(to_text(sc, opts), encoding="utf-8")
+            written.append(f)
+        if "md" in formats:
+            f = stem.with_suffix(".md")
+            f.write_text(to_markdown(sc, opts), encoding="utf-8")
+            written.append(f)
+        if "json" in formats:
+            f = stem.with_suffix(".json")
+            f.write_text(to_json(paper, sc), encoding="utf-8")
+            written.append(f)
+        if args.split:
+            d = outdir / f"{base}_sections"
+            d.mkdir(exist_ok=True)
+            for name, part in chapters(sc):
+                f = d / f"{_slug(name)}.txt"
+                f.write_text(to_text(part, opts), encoding="utf-8")
+                written.append(f)
+        words = sum(len(b.text.split()) for b in sc.blocks)
+        print(f"  {len(paper.sections)} sections, {len(paper.figures)} figures, "
+              f"~{words:,} words (~{words / 150:.0f} min at 150 wpm)", file=sys.stderr)
+        for w in paper.warnings:
+            print(f"  note: {w}", file=sys.stderr)
+        for f in written:
+            print(f"  wrote {f}", file=sys.stderr)
+    if client and client.calls:
+        u = client.usage
+        print(f"Claude: {client.calls} requests, {u['input_tokens']:,} input / "
+              f"{u['output_tokens']:,} output tokens", file=sys.stderr)
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())
