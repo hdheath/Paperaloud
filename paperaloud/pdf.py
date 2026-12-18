@@ -872,6 +872,8 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                         sec.paragraphs.remove(paper.abstract)
     paper.sections = [s for s in sections if s.kind != "abstract" or not paper.abstract
                       or " ".join(s.paragraphs) != paper.abstract]
+    for s in paper.sections:
+        _prune_subsections(s)
     paper.sections = [s for s in paper.sections
                       if s.subsections or sum(len(p.split()) for p in s.paragraphs) >= 15
                       or (s.paragraphs and s.kind in ("references", "acknowledgments"))]
@@ -900,6 +902,24 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     if paper.sections and not any(s.kind == "references" for s in paper.sections):
         paper.warnings.append("No References section found; citations may remain in the text.")
     return paper
+
+
+def _prune_subsections(sec: Section) -> None:
+    """Drop empty or tiny subsections (usually stray figure labels).
+
+    Their text, if any, is merged into the previous subsection or the parent,
+    so nothing the authors wrote is lost.
+    """
+    kept: list[Section] = []
+    for sub in sec.subsections:
+        _prune_subsections(sub)
+        words = sum(len(p.split()) for p in sub.paragraphs)
+        if not sub.subsections and words < 25 and sec.kind not in ("references",):
+            dest = kept[-1] if kept else sec
+            dest.paragraphs.extend(sub.paragraphs)
+            continue
+        kept.append(sub)
+    sec.subsections = kept
 
 
 def _fig_sort_key(f: Figure):
