@@ -92,7 +92,10 @@ def _strip_lead_ref(p: str) -> str | None:
     if stat and re.match(r"\s*[=<>≤≥]", p[end:]):
         end = m.start() + stat.start()
     tail = p[end:]
-    if tail and not re.match(r"\s*[,;:]", tail) and not _LOCATION.match(tail.strip()) \
+    if _POINTER_PART.match(tail.strip()):
+        return ""
+    separated = bool(re.search(r"[,;:]\s*$", p[:end]))
+    if tail and not separated and not re.match(r"\s*[,;:]", tail) and not _LOCATION.match(tail.strip()) \
             and not re.match(r"\s*(?:and\s+)?(?:discussed|described|shown|detailed|for)\b", tail):
         return None          # the reference is part of a real sentence; keep it all
     rest = tail.lstrip(" ,;:")

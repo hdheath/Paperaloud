@@ -50,7 +50,10 @@ BOILERPLATE_RE = re.compile(
     r"^received:|^accepted:|^published:|^editor:|^copyright|^citation:|^competing interests:$|"
     r"access the most recent version|published by cold spring harbor|issn \d{4}-|"
     r"email alerting|this article cites \d+ articles|^©|^\(c\) \d{4}|all rights reserved|"
-    r"originally published online|terms of service|permissions\s*$|view the article online",
+    r"originally published online|terms of service|permissions\s*$|view the article online|"
+    r"^(?:reviews?|articles?|research|perspectives?|resource|letters?|reports?|analysis|primer|"
+    r"feature|opinion|commentary|editorial|news\s*&\s*views|brief communication)$|"
+    r"biorxiv preprint|not certified by peer review|no reuse allowed",
     re.I)
 BOLD_RE = re.compile(r"bold|black|heavy|semibold|demi|-b$|\.b$|,b$|medi", re.I)
 
@@ -527,6 +530,8 @@ def _looks_like_heading(l: Line, body: float, prev: Line | None, nxt: Line | Non
         return 0
     if BOILERPLATE_RE.search(text):
         return 0
+    if l.size < body - 0.7:
+        return 0   # smaller than the text: a figure label or table cell
     if CAPTION_RE.match(text) or TABLE_RE.match(text):
         return 0
     low = re.sub(r"^[\dIVX.\s]+", "", text.lower()).strip(" .:")
@@ -644,8 +649,21 @@ def _readable(text: str) -> bool:
     return True
 
 
+_HYPHEN_SLIP = re.compile(r"\b(\w+)-\s?([a-z])\s([a-z]{2,})\b")
+
+
+def _fix_hyphen_slips(text: str, vocab: Counter) -> str:
+    """Repair 'Genome-w ide' / 'pre-i nitiation', where the PDF misplaces a space."""
+    def fix(m):
+        joined = m.group(2) + m.group(3)
+        if m.group(2) != "a" or (vocab[joined] > 0 and vocab[joined] >= vocab[m.group(3)]):
+            return f"{m.group(1)}-{joined}"
+        return m.group(0)
+    return _HYPHEN_SLIP.sub(fix, text)
+
+
 def _join_lines(lines: list[str], vocab: Counter) -> str:
-    return _fix_primes(_join_lines_raw(lines, vocab))
+    return _fix_hyphen_slips(_fix_primes(_join_lines_raw(lines, vocab)), vocab)
 
 
 def _join_lines_raw(lines: list[str], vocab: Counter) -> str:
@@ -744,25 +762,58 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     lines = _strip_line_numbers(lines, paper)
     _mark_heading_fonts(lines, all_words)
 
-    # Title: the largest text on page 1 (ignoring tiny fragments).
-    p1 = [l for l in lines if l.page == 0 and len(l.text) > 3]
-    if p1:
-        big = max(l.size for l in p1)
-        if big >= body + 2:
-            tl = [l for l in p1 if abs(l.size - big) < 0.6]
-            tl.sort(key=lambda l: l.top)
-            # Only the first contiguous block of title-sized lines.
-            block = [tl[0]]
-            for l in tl[1:]:
-                if l.top - block[-1].bottom < 2.2 * l.height:
-                    block.append(l)
-            paper.title = _fix_primes(" ".join(l.text for l in block))
+    # Title: the largest real text on the first page (skipping banners like "REVIEWS").
+    first_page = min(l.page for l in lines) if lines else 0
+    p1 = [l for l in lines if l.page == first_page and len(l.text) > 3]
+    title_lines: list[Line] = []
+    for big in sorted({round(l.size, 1) for l in p1 if l.size >= body + 1.5}, reverse=True):
+        tl = sorted((l for l in p1 if abs(l.size - big) < 0.6), key=lambda l: l.top)
+        block = [tl[0]]
+        for l in tl[1:]:
+            if l.top - block[-1].bottom < 2.2 * l.height:
+                block.append(l)
+        text = " ".join(l.text for l in block)
+        if len(text.split()) >= 3 and not BOILERPLATE_RE.search(text) and \
+                not re.fullmatch(r"[A-Z\s&:|-]{3,40}", text.strip()):
+            paper.title = _fix_primes(text)
+            title_lines = block
+            break
+    if not paper.title:
+        # Thesis / proposal title pages: the title sits above "A proposal submitted ...".
+        for k, l in enumerate(p1):
+            if re.match(r"^A (?:proposal|dissertation|thesis)\b", l.text):
+                block = []
+                for prev in reversed(p1[:k]):
+                    if re.fullmatch(r"[A-Z ]{4,}", prev.text.replace(",", "").strip()) and \
+                            re.search(r"UNIVERSITY|SANTA|CALIFORNIA|INSTITUTE|COLLEGE", prev.text.replace(" ", "")):
+                        break
+                    block.insert(0, prev)
+                if block and len(" ".join(x.text for x in block).split()) >= 3:
+                    paper.title = _fix_primes(" ".join(x.text for x in block))
+                    title_lines = block
+                break
+    if not paper.title:
+        # Word-style manuscripts: a bold title in body-size type at the top of page 1.
+        top = [l for l in p1 if l.top < 0.45 * heights[first_page]]
+        for k, l in enumerate(top):
+            if l.bold and len(l.words) >= 4 and not BOILERPLATE_RE.search(l.text) \
+                    and not CAPTION_RE.match(l.text):
+                block = [l]
+                for nx in top[k + 1:]:
+                    if nx.bold and nx.font == l.font and nx.top - block[-1].bottom < 2.2 * l.height:
+                        block.append(nx)
+                    else:
+                        break
+                text = " ".join(x.text for x in block)
+                if 5 <= len(text.split()) <= 45:
+                    paper.title = _fix_primes(text)
+                    title_lines = block
+                break
     if not paper.title and meta.get("Title") and len(str(meta["Title"])) > 15:
         paper.title = str(meta["Title"]).strip()
     if meta.get("Author"):
         paper.authors = [a.strip() for a in re.split(r";|,| and ", str(meta["Author"])) if a.strip()]
-    title_tops = {(l.page, round(l.top)) for l in p1 if paper.title and l.text in paper.title
-                  and l.size >= body + 2}
+    title_tops = {(l.page, round(l.top)) for l in title_lines}
 
     # Style runs: consecutive lines in the same font and size with normal spacing.
     def same_style(a, b):
@@ -776,6 +827,28 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         for k in range(i, j + 1):
             lines[k].run = j - i + 1
         i = j + 1
+
+    # Heading styles. When a paper has no Introduction/Results/Discussion headings
+    # (reviews, perspectives), the largest heading style used several times marks
+    # the top-level sections.
+    style_count: Counter = Counter()
+    has_standard = False
+    for k, l in enumerate(lines):
+        if (l.page, round(l.top)) in title_tops or not l.text.strip():
+            continue
+        prev = lines[k - 1] if k else None
+        nxt = lines[k + 1] if k + 1 < len(lines) else None
+        low = re.sub(r"^[\dIVX.\s]+", "", l.text.lower()).strip(" .:")
+        if low in ("introduction", "results", "discussion", "methods", "materials and methods",
+                   "results and discussion", "background", "experimental procedures", "star methods"):
+            has_standard = True
+        if l.size >= body - 0.7 and _looks_like_heading(l, body, prev, nxt):
+            style_count[(round(l.size * 2) / 2, l.font)] += 1
+    review_major = None
+    if not has_standard:
+        often = [st for st, n in style_count.items() if n >= 3]
+        if often:
+            review_major = max(often, key=lambda st: (st[0], style_count[st]))
 
     # Walk the lines in reading order and build sections, paragraphs and captions.
     sections: list[Section] = []
@@ -935,12 +1008,15 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 continue
             flush_para()
             title = re.sub(r"^(?:\d{1,2}(?:\.\d{1,2}){0,2}\.?|[IVX]{1,4}\.)\s+", "", text).strip(" .:")
+            title = _fix_hyphen_slips(_fix_primes(title), vocab)
             if title.isupper() and title.lower() in MAJOR_WORDS:
                 title = title.capitalize()
             kind = classify_heading(title)
             cur_size = head_size.get(id(cur), 0) if cur else 0
             if keyword_head or cur is None:
                 is_major = True
+            elif review_major is not None:
+                is_major = (round(l.size * 2) / 2, l.font) == review_major
             elif cur_size > l.size + 0.5:
                 is_major = False
             elif cur.title.lower() in MAJOR_WORDS and l.size <= cur_size + 0.3 and kind == "other":
@@ -1043,7 +1119,14 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     abstract_core = re.sub(r"^(abstract|summary)[\s.:]+", "", paper.abstract, flags=re.I)[:200]
     intro = [p for p in pool if len(p.split()) >= 25 and not _front_matter_junk(p)
              and abstract_core[:120] not in p and p[:120] not in paper.abstract]
-    if not has_intro and sum(len(p.split()) for p in intro) >= 120 and first_known < len(paper.sections):
+    if review_major is not None or (not has_standard and len(lead) > 2):
+        # A review: keep its own headings; text before the first one is the introduction.
+        opening = [p for p in front[0] if len(p.split()) >= 25 and not _front_matter_junk(p)
+                   and abstract_core[:120] not in p and p[:120] not in paper.abstract]
+        if not has_intro and sum(len(p.split()) for p in opening) >= 80:
+            paper.sections.insert(0, Section(title="Introduction", kind="introduction",
+                                             paragraphs=opening))
+    elif not has_intro and sum(len(p.split()) for p in intro) >= 120 and first_known < len(paper.sections):
         paper.sections = [Section(title="Introduction", kind="introduction", paragraphs=intro)] + \
             paper.sections[first_known:]
         paper.warnings.append("The introduction had no heading; text before the first section "

@@ -74,6 +74,8 @@ def test_methods_option():
     ("CNAs (Figure 3a, P = 0.0007) x", "CNAs (P equals 0.0007) x"),
     ("keep (Figure 2 shows the opposite trend) x", "Keep (Figure 2 shows the opposite trend) x"),
     ("nt (Figure 1E,F and discussed below) x", "Nt x"),
+    ("mutations (Figure 2, Fisher’s exact test, P = 0.01) x", "Mutations (Fisher’s exact test, P equals 0.01) x"),
+    ("content (Figure 2c and Additional file 1: Figure S1c) x", "Content x"),
 ])
 def test_clean_cases(raw, expected):
     assert clean_for_listening(raw, numbered=True) == expected

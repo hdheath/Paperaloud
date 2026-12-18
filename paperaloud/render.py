@@ -95,7 +95,7 @@ def build_script(paper: Paper, opts: RenderOptions | None = None) -> Script:
     def emit_section(s: Section, depth: int):
         if s.kind in skip:
             return
-        sc.add("heading" if depth == 0 else "subheading", s.title, section=s.title)
+        sc.add("heading" if depth == 0 else "subheading", clean(s.title).rstrip("."), section=s.title)
         if opts.include_claude and s.intro:
             sc.add("note", s.intro, section=s.title, source="claude", label=s.title)
         for p in s.paragraphs:

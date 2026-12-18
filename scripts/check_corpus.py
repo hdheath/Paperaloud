@@ -37,8 +37,8 @@ def check(path: Path, outdir: Path | None):
         issues.append("no title")
     if not p.abstract:
         issues.append("no abstract")
-    if not ({"introduction", "results", "discussion"} & set(kinds)):
-        issues.append("no standard sections")
+    if not ({"results", "discussion", "methods"} & set(kinds)) and len(p.sections) < 3:
+        issues.append("no section structure")
     nums = sorted(int(re.sub(r"\D", "", f.label) or 0) for f in p.figures if "S" not in f.label.split()[-1])
     if nums and nums != list(range(1, nums[-1] + 1)):
         missing = sorted(set(range(1, nums[-1] + 1)) - set(nums))
