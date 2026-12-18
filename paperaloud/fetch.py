@@ -107,3 +107,33 @@ def fetch_jats(identifier: str) -> tuple[bytes, str]:
     if not pmcid:
         raise FetchError(f"{identifier} is not open access in PubMed Central; use the PDF instead.")
     return pmcid_to_jats(pmcid), pmcid
+
+
+def lookup(doi: str) -> dict:
+    """Bibliographic record for a DOI from Europe PMC (authors, journal, year, PMCID).
+
+    Returns {} when the DOI is unknown there. Raises FetchError on network trouble.
+    """
+    try:
+        hit = _europepmc_search(f'DOI:"{doi}"')
+    except requests.RequestException as e:
+        raise FetchError(str(e)) from e
+    if not hit:
+        return {}
+    authors = []
+    for a in (hit.get("authorList") or {}).get("author", []) or []:
+        name = " ".join(x for x in (a.get("firstName"), a.get("lastName")) if x) or a.get("fullName") \
+            or a.get("collectiveName")
+        if name:
+            authors.append(name)
+    journal = ((hit.get("journalInfo") or {}).get("journal") or {}).get("title", "") or \
+        (hit.get("bookOrReportDetails") or {}).get("publisher", "")
+    return {
+        "title": (hit.get("title") or "").rstrip("."),
+        "authors": authors,
+        "journal": journal,
+        "year": str(hit.get("pubYear") or (hit.get("journalInfo") or {}).get("yearOfPublication") or ""),
+        "pmcid": hit.get("pmcid", ""),
+        "open_access": hit.get("isOpenAccess") == "Y",
+        "source": hit.get("source", ""),
+    }

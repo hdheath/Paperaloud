@@ -31,6 +31,7 @@ from pdfplumber.utils import extract_words as _pdf_extract_words
 logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
 from .layout import xy_order
+from .meta import find_doi, journal_and_year
 from .model import Figure, Paper, Section, classify_heading
 
 _DEBUG = False
@@ -1115,6 +1116,9 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         paper.title = str(meta["Title"]).strip()
     if meta.get("Author"):
         paper.authors = [a.strip() for a in re.split(r";|,| and ", str(meta["Author"])) if a.strip()]
+    early = " ".join(w["text"] for ws in per_page[:2] for w in ws)
+    paper.doi = find_doi(meta, early)
+    paper.journal, paper.year = journal_and_year(meta, " ".join(w["text"] for w in (per_page[first_page] if per_page else [])))
     title_tops = {(l.page, round(l.top)) for l in title_lines}
 
     # Style runs: consecutive lines in the same font and size with normal spacing.

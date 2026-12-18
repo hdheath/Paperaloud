@@ -54,6 +54,9 @@ def main(argv=None) -> int:
     ap.add_argument("--include-methods", action="store_true", help="read the Methods section too")
     ap.add_argument("--skip", default=",".join(DEFAULT_SKIP),
                     help=f"section kinds to leave out (default: {','.join(DEFAULT_SKIP)})")
+    ap.add_argument("--online", action="store_true",
+                    help="for PDFs: use the DOI to look up authors/journal/year and, for open-access "
+                         "papers, use the publisher's labeled full text instead of the PDF's text")
     ap.add_argument("--no-speech", action="store_true",
                     help="keep symbols as written (3′, ±, µM) instead of spelling them out")
 
@@ -106,7 +109,7 @@ def main(argv=None) -> int:
     for src in args.inputs:
         print(f"Reading {src} ...", file=sys.stderr)
         try:
-            paper = load(src)
+            paper = load(src, online=args.online, log=lambda m: print(m, file=sys.stderr))
         except Exception as e:
             print(f"  error: {e}", file=sys.stderr)
             status = 1

@@ -193,3 +193,75 @@ def test_parse_dialogue():
     from paperaloud.podcast import parse_dialogue
     turns = parse_dialogue("ALEX: Hello there.\nSAM: Hi!\ncontinued line\n**ALEX:** Bye.")
     assert turns == [("ALEX", "Hello there."), ("SAM", "Hi! continued line"), ("ALEX", "Bye.")]
+
+
+def test_find_doi_and_year():
+    from paperaloud.meta import find_doi, journal_and_year
+    assert find_doi({"doi": "10.1038/s41576-019-0145-z"}, "") == "10.1038/s41576-019-0145-z"
+    assert find_doi({"Subject": "Cell, 144 (2011) 646-674. doi:10.1016/j.cell.2011.02.013"}, "") == \
+        "10.1016/j.cell.2011.02.013"
+    text = "PLOS ONE doi:10.1371/journal.pone.0087361 ... doi:10.1371/journal.pone.0087361.g001 ..."
+    assert find_doi({}, text) == "10.1371/journal.pone.0087361"
+    assert find_doi({}, "see https://doi.org/10.1172/JCI199838. Related: 10.1172/JCI207335.") == \
+        "10.1172/JCI199838"
+    assert find_doi({}, "no identifier here") == ""
+    assert journal_and_year({"Subject": "Cell, 144 (2011) 646-674. doi:10.1016/j.cell.2011.02.013"}, "") == \
+        ("Cell", "2011")
+    assert journal_and_year({"Subject": "Nature Methods, doi:10.1038/s41592-019-0686-2"}, "x 2001 y") == \
+        ("Nature Methods", "2019")
+
+
+class _Resp:
+    def __init__(self, status=200, content=b"", data=None):
+        self.status_code, self.content, self._data = status, content, data
+        self.text = content.decode("utf-8", "ignore") if content else ""
+
+    def json(self):
+        return self._data
+
+
+def test_online_lookup_swaps_in_jats(monkeypatch, sample_pdf):
+    """With --online, a PDF whose DOI resolves to open full text is read from the JATS."""
+    import paperaloud
+    from paperaloud import fetch
+    from paperaloud.pdf import parse_pdf
+    jats = (FIX / "sample_jats.xml").read_bytes()
+    calls = []
+
+    def fake_get(url, **kw):
+        calls.append(url)
+        if "search" in url:
+            return _Resp(data={"resultList": {"result": [{
+                "title": "Isoform-specific translation of long-read transcripts in A549 cells.",
+                "authorList": {"author": [{"firstName": "Harrison", "lastName": "Heath"},
+                                          {"firstName": "Jane", "lastName": "Doe"},
+                                          {"firstName": "Richard", "lastName": "Roe"}]},
+                "journalInfo": {"journal": {"title": "Journal of Test Biology"}},
+                "pubYear": "2026", "pmcid": "PMC0000001", "isOpenAccess": "Y"}]}})
+        if "fullTextXML" in url:
+            return _Resp(content=jats.replace(b"<p>These results suggest", b"<p>" + b"More text. " * 300 + b"These results suggest"))
+        return _Resp(status=404)
+
+    monkeypatch.setattr(fetch.requests, "get", fake_get)
+    pdf_paper = parse_pdf(str(sample_pdf))
+    pdf_paper.doi = "10.0000/test.2026.001"
+    out = paperaloud._go_online(pdf_paper, lambda m: None)
+    assert out.source_format == "jats+pdf"
+    assert out.authors[0] == "Harrison Heath" and out.year == "2026"
+    assert out.figures[0].page is not None          # position carried over from the PDF
+    assert any("fullTextXML" in u for u in calls)
+
+
+def test_online_lookup_fails_soft(monkeypatch, sample_pdf):
+    import paperaloud
+    from paperaloud import fetch
+    from paperaloud.pdf import parse_pdf
+
+    def boom(url, **kw):
+        raise fetch.requests.ConnectionError("offline")
+
+    monkeypatch.setattr(fetch.requests, "get", boom)
+    p = parse_pdf(str(sample_pdf))
+    p.doi = "10.0000/test"
+    out = paperaloud._go_online(p, lambda m: None)
+    assert out.source_format == "pdf" and any("Online lookup failed" in w for w in out.warnings)
