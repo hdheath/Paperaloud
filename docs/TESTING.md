@@ -1,69 +1,165 @@
 # Test results on real papers
 
-Produced by `python scripts/check_corpus.py <folder of PDFs> --markdown docs/TESTING.md` on 40 PDFs:
-research articles, reviews, a conference paper, a bioRxiv preprint and two thesis proposals.
+Produced by `python scripts/check_corpus.py <folder of PDFs> --markdown <file>` on 108 PDFs from one
+reference library, in three rounds. The tables show the current state. The first-run numbers, before any
+fixes for that round, are given under each heading; they are the fair estimate for a paper the parser
+has never seen.
 
 What the columns mean:
 
 - **Sections**: top-level sections found, and which standard kinds were recognised.
+- **Words read**: words in the listening text with default options (no methods, references or
+  supplementary legends).
 - **Paragraphs cut mid-sentence**: share of paragraphs that end without closing punctuation or start
-  with a lowercase word. It is a rough measure of text broken by page breaks, figures or equations.
-  Methods sections with many equations push it up.
+  with a lowercase word. It is a rough measure of text broken by page breaks, figures or equations,
+  and it overcounts (a paragraph may properly begin "scRNA-seq data ...").
 - **Flags**: automatic warnings (missing figure numbers, very short legends, leftover citations).
-  "none" means nothing tripped. It does not mean the output was read by a person.
+
+"No flags" means the automatic checks pass. It does not mean the text is perfect: reading the output
+by ear turned up legends cut in half, legends from Extended Data figures filed under the main figure
+number, and methods read as results, all in papers that had no flags. Those are fixed, and the checker
+now also reports legend length so that kind of loss shows between runs. Expect more of the same on
+layouts not covered here; `--outline` and a skim of the `.md` file are the quick way to spot them.
+
+## Round 1: tuning set (40 papers)
+
+The parser was developed against these.
 
 | Paper | Sections | Figures | Words read | Paragraphs cut mid-sentence | Flags |
 |---|---|---|---|---|---|
 | Thesis proposal A | 5 (introduction) | 4 | 6,504 | 2% | none |
-| Thesis proposal B | 5 (introduction) | 7 | 6,175 | 9% | none |
-| AlfonsoGonzalez Hilgers 2024 | 5 (introduction) | 2 | 3,873 | 11% | none |
-| Arava et al. 2003 | 4 (introduction, methods, results, discussion) | 3 | 4,650 | 5% | none |
-| Balzs et al. 2019 | 6 (introduction, results, discussion, conclusion, methods) | 3 | 3,372 | 0% | none |
-| Bollon et al. 2025 | 9 (introduction, methods, results, discussion) | 5 | 4,232 | 11% | none |
-| Brooks et al. 2014 | 8 (introduction, results, discussion, methods) | 5 | 3,624 | 5% | none |
-| Buccitelli Selbach 2020 | 8 (introduction, conclusion) | 6 | 7,767 | 24% | none |
-| Chen Guestrin 2016 | 9 (introduction, conclusion) | 13 | 6,558 | 18% | none |
-| Chen et al. 2023 | 11 (introduction, results, discussion, methods) | 5 | 5,565 | 13% | none |
-| Dasgupta Prensner 2024 | 23 (introduction, conclusion) | 6 | 7,547 | 15% | none |
-| Floor Doudna 2016 | 10 (introduction, digest, results, discussion, methods) | 7 | 6,316 | 7% | none |
-| Gao et al. 2023 | 4 (introduction, results, discussion, methods) | 6 | 10,145 | 1% | none |
-| Gruber Zavolan 2019 | 7 (introduction, conclusion) | 5 | 7,628 | 20% | none |
-| Haberle Stark 2018 | 6 (introduction) | 4 | 8,309 | 8% | none |
-| Hanahan Weinberg 2011 | 7 (introduction, conclusion) | 6 | 18,050 | 1% | none |
-| Hernndez et al. 2016 | 3 (introduction, methods) | 5 | 2,755 | 11% | none |
-| Hinnebusch et al. 2016 | 3 (introduction) | 3 | 3,317 | 0% | none |
-| Imielinski et al. 2012 | 5 (introduction, results, discussion, conclusion) | 6 | 5,397 | 2% | none |
-| Johnstone et al. 2016 | 7 (introduction, results, discussion, methods) | 6 | 7,164 | 4% | none |
-| Love et al. 2014 | 5 (introduction, results, conclusion, methods) | 9 | 8,334 | 12% | none |
-| Lyons et al. 2026 | 7 (digest, introduction, results, discussion, methods) | 6 | 7,644 | 3% | none |
-| Mayr Bartel 2009 | 4 (introduction, results, discussion) | 5 | 6,243 | 0% | none |
-| Miller et al. 2022 | 6 (introduction, results, discussion, conclusion, methods) | 6 | 7,399 | 0% | none |
-| Monz et al. 2025 | 7 (introduction, conclusion) | 4 | 8,363 | 11% | none |
-| PardoPalacios et al. 2024 | 9 (introduction, methods) | 7 | 2,879 | 6% | none |
-| Perl et al. 2017 | 6 (introduction, results, discussion, conclusion, methods) | 5 | 6,599 | 8% | none |
-| Pizzagalli et al. 2026 | 4 (introduction, results, discussion, methods) | 7 | 6,106 | 6% | none |
-| Ritter et al. 2024 | 8 (introduction, results, discussion, methods) | 5 | 5,954 | 0% | none |
-| Roach et al. 2020 | 6 (introduction, results, discussion, methods) | 5 | 6,715 | 2% | none |
-| Ruggero 2026 | 7 (introduction) | 1 | 1,826 | 31% | none |
-| Spies et al. 2013 | 6 (introduction, results, discussion, methods) | 5 | 7,543 | 16% | none |
-| Su et al. 2024 | 10 (introduction, results, discussion, methods) | 6 | 8,005 | 13% | none |
-| Tang et al. 2024 | 5 (introduction, results, discussion, methods) | 4 | 4,906 | 0% | none |
-| Tian et al. 2021 | 6 (introduction, results, discussion, conclusion, methods) | 4 | 5,345 | 7% | none |
-| Virtanen et al. 2020 | 6 (introduction, discussion) | 3 | 7,273 | 8% | none |
-| Vogel Marcotte 2012 | 9 (introduction, conclusion) | 2 | 4,194 | 33% | none |
-| Weber et al. 2022 | 4 (introduction, results, discussion) | 5 | 8,770 | 9% | none |
-| Xiang et al. 2017 | 5 (methods, results, discussion) | 5 | 5,110 | 12% | none |
-| Zhao et al. 2017 | 7 (introduction, results, discussion, methods) | 5 | 4,164 | 4% | none |
+| Thesis proposal B | 4 (introduction) | 7 | 6,154 | 9% | none |
+| AlfonsoGonzalez Hilgers 2024 | 7 (introduction) | 2 | 3,877 | 11% | none |
+| Arava et al. 2003 | 6 (introduction, methods, results, discussion, conclusion) | 3 | 4,306 | 3% | none |
+| Balzs et al. 2019 | 11 (introduction, results, discussion, conclusion, methods) | 3 | 3,374 | 0% | none |
+| Bollon et al. 2025 | 8 (introduction, methods, results, discussion) | 5 | 4,252 | 11% | none |
+| Brooks et al. 2014 | 8 (introduction, results, discussion, methods) | 5 | 3,628 | 9% | none |
+| Buccitelli Selbach 2020 | 10 (introduction, conclusion) | 6 | 7,735 | 3% | none |
+| Chen Guestrin 2016 | 9 (introduction, conclusion) | 13 | 6,441 | 18% | none |
+| Chen et al. 2023 | 14 (introduction, results, discussion, methods) | 5 | 5,643 | 14% | none |
+| Dasgupta Prensner 2024 | 22 (introduction) | 6 | 7,178 | 10% | none |
+| Floor Doudna 2016 | 12 (introduction, digest, results, discussion, methods) | 7 | 6,289 | 9% | none |
+| Gao et al. 2023 | 5 (introduction, results, discussion, methods) | 6 | 10,150 | 2% | none |
+| Gruber Zavolan 2019 | 9 (introduction, conclusion) | 5 | 7,536 | 8% | none |
+| Haberle Stark 2018 | 9 (introduction) | 4 | 8,310 | 7% | none |
+| Hanahan Weinberg 2011 | 9 (introduction, conclusion) | 6 | 18,041 | 1% | none |
+| Hernndez et al. 2016 | 8 (introduction, conclusion, methods) | 5 | 2,757 | 3% | none |
+| Hinnebusch et al. 2016 | 6 (introduction) | 3 | 3,337 | 14% | none |
+| Imielinski et al. 2012 | 9 (introduction, results, discussion, conclusion, methods) | 6 | 5,376 | 0% | none |
+| Johnstone et al. 2016 | 8 (introduction, results, discussion, methods) | 6 | 7,307 | 7% | none |
+| Love et al. 2014 | 7 (introduction, results, conclusion, methods) | 9 | 8,334 | 11% | none |
+| Lyons et al. 2026 | 15 (digest, introduction, results, discussion, methods) | 6 | 7,558 | 4% | none |
+| Mayr Bartel 2009 | 6 (introduction, results, discussion, methods) | 5 | 6,230 | 0% | none |
+| Miller et al. 2022 | 8 (introduction, results, discussion, conclusion, methods) | 6 | 7,372 | 0% | none |
+| Monz et al. 2025 | 10 (introduction) | 4 | 4,674 | 14% | none |
+| PardoPalacios et al. 2024 | 12 (introduction, methods) | 9 | 2,877 | 6% | none |
+| Perl et al. 2017 | 10 (introduction, results, discussion, conclusion, methods) | 5 | 6,601 | 6% | none |
+| Pizzagalli et al. 2026 | 4 (introduction, results, discussion, methods) | 7 | 6,113 | 14% | none |
+| Ritter et al. 2024 | 8 (introduction, results, discussion, methods) | 5 | 6,215 | 0% | none |
+| Roach et al. 2020 | 8 (introduction, results, discussion, methods) | 5 | 6,762 | 3% | none |
+| Ruggero 2026 | 7 (introduction) | 1 | 1,826 | 17% | none |
+| Spies et al. 2013 | 7 (introduction, results, discussion, methods) | 5 | 7,547 | 2% | none |
+| Su et al. 2024 | 12 (introduction, results, discussion, methods) | 6 | 8,070 | 2% | none |
+| Tang et al. 2024 | 7 (introduction, results, discussion, methods) | 4 | 4,908 | 0% | none |
+| Tian et al. 2021 | 11 (introduction, results, discussion, conclusion, methods) | 4 | 5,363 | 2% | none |
+| Virtanen et al. 2020 | 13 (introduction, discussion) | 3 | 7,327 | 5% | none |
+| Vogel Marcotte 2012 | 9 (introduction, conclusion) | 2 | 4,183 | 17% | none |
+| Weber et al. 2022 | 10 (introduction, results, discussion, methods) | 5 | 6,362 | 11% | none |
+| Xiang et al. 2017 | 6 (methods, results, discussion) | 5 | 5,156 | 8% | none |
+| Zhao et al. 2017 | 8 (introduction, results, discussion, methods) | 5 | 4,136 | 7% | none |
 
 40/40 papers with no flags.
 
-## Later rounds
+## Round 2: second set (45 papers)
 
-After the 40 papers above, the parser was run on papers it had not been tuned on.
+First run, before fixes: 35 of 45 with no flags.
 
-- **Second set (45 papers).** First run: 35 with no flags. After fixes: 44. The one left is a legend that really is one sentence long.
-- **Third set (23 papers, held out).** First run: 20 with no flags. The three flagged: a tool paper with leftover figure pointers, a 2010 paper with one figure legend not found, and a Word-style preprint whose title was not found (since fixed; its figures have no legends in the PDF).
+| Paper | Sections | Figures | Words read | Paragraphs cut mid-sentence | Flags |
+|---|---|---|---|---|---|
+| 2014Comprehensivemolecularprofilingoflungadenocarcinomapdf | 9 (introduction, conclusion, methods) | 6 | 3,840 | 21% | none |
+| Abugessaisa et al. 2017 | 7 (introduction, methods) | 2 | 940 | 9% | none |
+| Agarwal Kelley 2022 | 8 (introduction, results, discussion, conclusion, methods) | 6 | 8,043 | 0% | none |
+| Akirtava et al. 2025 | 9 (introduction, methods, results, discussion) | 6 | 6,006 | 3% | none |
+| Anvar et al. 2018 | 10 (introduction, results, discussion, conclusion, methods) | 4 | 6,865 | 3% | none |
+| Bao et al. 2023 | 7 (introduction, methods, results, discussion) | 6 | 5,401 | 2% | none |
+| Bartel 2018 | 19 (introduction, conclusion) | 6 | 11,471 | 0% | none |
+| CalvoRoitberg et al. 2025 | 6 (introduction, results, discussion, methods) | 6 | 7,413 | 6% | none |
+| Carlyle et al. 2018 | 7 (introduction, methods, results, conclusion) | 6 | 6,041 | 7% | none |
+| Chen et al. 2025 | 13 (introduction, results, discussion, methods) | 6 | 5,852 | 5% | none |
+| Dong et al. 2023 | 14 (introduction, results, discussion, methods) | 5 | 6,967 | 0% | none |
+| Fabbri et al. 2021 | 9 (introduction, conclusion) | 7 | 11,739 | 5% | none |
+| GarcaRuiz et al. 2026 | 7 (introduction, discussion) | 1 | 2,034 | 5% | none |
+| Hanahan 2022 | 8 (introduction, conclusion) | 6 | 9,790 | 7% | none |
+| Jagannatha et al. 2024 | 8 (introduction, results, discussion, methods) | 5 | 5,107 | 0% | none |
+| Jin et al. 2024 | 7 (introduction, methods, results, discussion) | 6 | 6,155 | 3% | none |
+| Keil et al. 2025 | 8 (introduction, results, discussion, methods) | 4 | 5,019 | 0% | none |
+| Korchak et al. 2024 | 9 (introduction, methods, results, conclusion) | 4 | 5,905 | 4% | none |
+| Kovaka et al. 2019 | 5 (introduction, results, discussion, conclusion, methods) | 7 | 3,811 | 5% | none |
+| Liang et al. 2017 | 8 (introduction, methods, results, discussion) | 6 | 5,353 | 9% | none |
+| Lindeboom et al. 2019 | 13 (introduction, results, discussion, methods) | 13 | 4,092 | 0% | none |
+| Lizio et al. 2015 | 7 (introduction, results, conclusion, methods) | 4 | 4,123 | 7% | none |
+| LykkeAndersen Jensen 2015 | 7 (introduction, conclusion) | 6 | 7,382 | 14% | none |
+| Machour et al. 2024 | 11 (introduction, results, discussion, methods) | 7 | 7,397 | 5% | none |
+| Mikheenko et al. 2022 | 7 (introduction, results, discussion, methods) | 5 | 6,509 | 1% | none |
+| Mudge et al. 2024 | 5 (introduction, conclusion) | 2 | 4,977 | 0% | none |
+| Nanjo et al. 2022 | 6 (introduction, results, discussion, methods) | 7 | 6,842 | 4% | none |
+| Niederer et al. 2022 | 9 (introduction, results, discussion, methods) | 5 | 4,380 | 9% | none |
+| Prjibelski et al. 2023 | 12 (introduction, methods) | 2 | 1,859 | 0% | none |
+| Schlusser et al. 2024 | 8 (introduction, results, discussion, conclusion, methods) | 4 | 7,569 | 2% | none |
+| Schwanhusser et al. 2011 | 4 (introduction, discussion, methods) | 5 | 3,806 | 0% | none |
+| Soulette et al. 2023 | 9 (introduction, results, discussion, methods) | 6 | 5,552 | 17% | none |
+| Sugimoto Ratcliffe 2022 | 13 (introduction, results, discussion, methods) | 15 | 6,018 | 7% | none |
+| Svoboda et al. 2022 | 8 (introduction, methods, results, discussion) | 5 | 6,071 | 4% | none |
+| Tang et al. 2020 | 11 (introduction, results, discussion, methods) | 5 | 6,271 | 0% | none |
+| Thoreen et al. 2012 | 4 (introduction, methods) | 4 | 3,147 | 15% | none |
+| Tian 2005 | 6 (introduction, methods, results, discussion) | 6 | 5,619 | 3% | none |
+| Veiga et al. 2022 | 6 (introduction, results, discussion, methods) | 5 | 6,051 | 2% | none |
+| Wang et al. 2013 | 7 (introduction, methods, results, discussion) | 6 | 4,196 | 3% | short legend(s) ['1'] |
+| Wang et al. 2017 | 8 (introduction, methods, conclusion) | 2 | 1,571 | 0% | none |
+| Wick 2019 | 3 (introduction) | 0 | 504 | 0% | none |
+| Yang et al. 2020 | 15 (digest, introduction, results, discussion, methods) | 7 | 5,507 | 19% | none |
+| Zhang et al. 2020 | 12 (introduction, methods, results, discussion) | 6 | 5,589 | 19% | none |
+| Zheng et al. 2025 | 14 (introduction, results, discussion, methods) | 14 | 8,482 | 4% | none |
+| Zingone et al. 2021 | 4 (introduction, results, discussion, methods) | 5 | 6,044 | 17% | none |
 
-Problems the flags did not catch on first run, found by reading the outlines: a Nature article with no figures detected and a short Nature letter with a body sentence taken as a heading. Both came from the main text size being misjudged when small print outweighs it, and both are fixed. Expect similar surprises on layouts not listed here; `--outline` is the quick way to see them.
+44/45 papers with no flags.
 
-After the fixes that followed, the third set stands at 22 of 23. The one flagged is the preprint whose figures have no legends in the PDF. All three sets were re-run after every change; nothing in the first two sets regressed.
+The paper still flagged has a figure legend that really is one sentence long.
+
+## Round 3: held-out set (23 papers)
+
+First run, before fixes: 20 of 23 with no flags.
+
+| Paper | Sections | Figures | Words read | Paragraphs cut mid-sentence | Flags |
+|---|---|---|---|---|---|
+| FANTOM 2014 (promoter atlas) | 13 (introduction, conclusion, methods) | 16 | 4,592 | 4% | none |
+| AlfonsoGonzalez et al. 2023 | 13 (digest, introduction, results, discussion, methods) | 12 | 8,722 | 12% | none |
+| Burri Zavolan 2021 | 7 (introduction, results, discussion, methods) | 6 | 5,706 | 19% | none |
+| Celik Mortazavi 2022 | 9 (introduction, methods, results, discussion) | 6 | 3,579 | 14% | none |
+| Chan et al. 2022 | 13 (introduction, results, discussion, methods) | 18 | 5,073 | 0% | none |
+| Demircioglu et al. 2019 | 15 (digest, introduction, results, discussion, methods) | 10 | 5,355 | 5% | none |
+| Garcia et al. 2026 | 11 (digest, introduction, results, methods, discussion) | 10 | 5,614 | 3% | none |
+| Gruber et al. 2014 | 8 (introduction, results, discussion, methods) | 5 | 5,090 | 0% | none |
+| Ly et al. 2026 | 9 (introduction, results, discussion, methods) | 5 | 4,974 | 9% | none |
+| PardoPalacios et al. 2024 | 14 (results, discussion, methods) | 14 | 7,470 | 8% | none |
+| Plassmeyer et al. 2025 | 17 (digest, introduction, results, discussion, methods) | 7 | 8,803 | 10% | none |
+| Sample et al. 2019 | 14 (introduction, results, discussion, methods) | 4 | 5,332 | 6% | none |
+| Strayer et al. 2024 | 14 (introduction, results, discussion, methods) | 8 | 8,265 | 3% | none |
+| Suga et al. 2025 | 8 (introduction, methods, results, discussion) | 5 | 2,143 | 3% | none |
+| Verhagen et al. 2026 | 19 (introduction, results, discussion, methods) | 18 | 9,867 | 6% | none |
+| Vogel et al. 2010 | 6 (introduction, results, methods) | 4 | 4,376 | 2% | none |
+| Wang et al. 2016 | 9 (introduction, results, discussion, methods) | 6 | 6,933 | 4% | none |
+| West et al. 2025 | 9 (introduction, methods, results, discussion) | 6 | 10,782 | 2% | none |
+| Wieder et al. 2024 | 7 (introduction, results, discussion, methods) | 4 | 4,861 | 6% | none |
+| Xia et al. 2014 | 8 (introduction, results, discussion, methods) | 6 | 6,291 | 16% | none |
+| Xu et al. 2025 | 12 (introduction, results, discussion, conclusion, methods) | 7 | 6,356 | 0% | none |
+| Zhang et al. 2024 | 14 (introduction, results, discussion, methods) | 13 | 6,060 | 0% | none |
+| Zhang et al. 2025 | 10 (introduction, results, discussion, methods) | 7 | 3,672 | 0% | figures have no legends in this PDF |
+
+22/23 papers with no flags.
+
+The paper still flagged is a Word-style preprint whose figures sit on pages of their own with no legends
+in the PDF; the figures are picked up for the reader page but there is nothing to read aloud.
+
+One paper in this set (47 MB, very dense vector figures) takes over three minutes; nearly all of that
+is spent inside the PDF library.
