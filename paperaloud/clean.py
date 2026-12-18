@@ -270,10 +270,40 @@ def tidy(text: str) -> str:
     return text
 
 
+_MATH_STRONG = set("\u2202\u2211\u2190\u2192\u2208\u02c6\u0303\u2207\u222b^_{}|\u221d\u03a9\u2217\u2200\u2203\u222a\u2229\u2286\u221a\u220f")
+_MATH_WEAK = set("=<>+\u2212\u00d7\u00b1\u2264\u2265\u2248*/")
+
+
+def drop_math(text: str) -> str:
+    """Replace sentences that are mostly a displayed equation with a short spoken note.
+
+    A PDF gives an equation as a scatter of letters and symbols; read aloud it is
+    noise. Ordinary sentences with a little notation ("n = 3", "P < 0.05") are kept:
+    it takes several real mathematical signs, not just "=" and "<".
+    """
+    out, omitted = [], False
+    for sent in re.split(r"(?<=[.!?])\s+(?=[A-Z\[(])", text):
+        toks = sent.split()
+        strong = sum(1 for t in toks if any(ch in _MATH_STRONG for ch in t))
+        weak = sum(1 for t in toks if any(ch in _MATH_WEAK for ch in t))
+        letters = sum(1 for t in toks if len(t.strip(".,;:()[]")) == 1 and t.strip(".,;:()[]").isalpha()
+                      and t not in ("a", "A", "I"))
+        if len(toks) >= 6 and strong >= 2 and strong + weak + letters >= 0.4 * len(toks):
+            if not omitted:
+                out.append("Equation omitted.")
+            omitted = True
+        else:
+            out.append(sent)
+            omitted = False
+    return " ".join(out)
+
+
 def clean_for_listening(text: str, numbered: bool = False, speech: bool = True) -> str:
     """Full pipeline for one paragraph."""
     text = strip_citations(text, numbered)
     text = strip_pointers(text)
+    if speech:
+        text = drop_math(text)
     if speech:
         text = speechify(text)
     return tidy(text)

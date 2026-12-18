@@ -236,3 +236,19 @@ def test_two_column_legend_and_extended_data(nature_style):
     assert "Figure 1. Dose changes" in text and "A longer legend" not in text           # extras are not read by default
     assert "A longer legend" in to_text(build_script(p, RenderOptions(supplementary_figures=True)))
     assert "Bars show" not in " ".join(s.all_text() for s in p.sections)               # legend text stays out of the body
+
+
+def test_equations_and_small_fixes():
+    from paperaloud.clean import clean_for_listening as clean
+    from paperaloud.pdf import _restore_hyphens, _byline_names
+    math = "We add the term. [ l (y, y ˆ) + g f (x) + h f (x)] + Ω(f) where g = ∂ l (y, y ˆ) and h = ∂ l (y, y ˆ) hold. We then prune."
+    assert clean(math) == "We add the term. Equation omitted. We then prune."
+    assert "Equation omitted" not in clean("We used n = 3 replicates and P < 0.05 as the cutoff (t = 2.1, df = 4).")
+    assert clean("ends (Figure-1.a). Next (Zhang et al., Chu et al.) done.") == "Ends. Next done."
+    assert "5-prime and 3-prime ends" in clean("with 5 and 3′ ends")
+    assert clean("As shown in Figure 2 c, cells grew.") == "As shown in Figure 2c, cells grew."
+    vocab = Counter({"full-length": 5, "fulllength": 1})
+    assert _restore_hyphens("only fulllength reads", vocab) == "only full-length reads"
+    assert _byline_names("Ada Example o , Grace M Sample ,a,b, * and ALAN PLACEHOLDER") == \
+        ["Ada Example", "Grace M Sample", "Alan Placeholder"]
+    assert _byline_names("Department of Examples, Test University, Nowhere") == []

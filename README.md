@@ -146,7 +146,7 @@ It prints one line per paper and flags the ones worth a look (missing figure num
 - Author lists come from the line under the title. They can be incomplete when the list wraps or is set in an unusual way; `--online` gives the full list.
 - The reader page uses your browser's voices. On an iPhone, speech stops when the screen locks. For locked-screen listening, use `--audio` files or a read-aloud app with the `.listen.txt`.
 - Scanned PDFs with no text layer need OCR first (`ocrmypdf in.pdf out.pdf`).
-- Equations and tables are skipped, not read.
+- Tables are skipped. Displayed equations come out of a PDF as scattered symbols; in the listening text, sentences that are mostly symbols are replaced by "Equation omitted." Light notation in ordinary sentences is kept, and some equation debris still gets through in math-heavy papers.
 - Labels inside multi-panel figures are occasionally taken for subsection headings.
 - Large PDFs with very detailed vector figures are slow: one 47 MB paper took over three minutes.
 - Papers with no headings at all (short letters, one-page notes) come out as a single "Introduction".
