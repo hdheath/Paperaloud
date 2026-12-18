@@ -65,3 +65,5 @@ After the 40 papers above, the parser was run on papers it had not been tuned on
 - **Third set (23 papers, held out).** First run: 20 with no flags. The three flagged: a tool paper with leftover figure pointers, a 2010 paper with one figure legend not found, and a Word-style preprint whose title was not found (since fixed; its figures have no legends in the PDF).
 
 Problems the flags did not catch on first run, found by reading the outlines: a Nature article with no figures detected and a short Nature letter with a body sentence taken as a heading. Both came from the main text size being misjudged when small print outweighs it, and both are fixed. Expect similar surprises on layouts not listed here; `--outline` is the quick way to see them.
+
+After the fixes that followed, the third set stands at 22 of 23. The one flagged is the preprint whose figures have no legends in the PDF. All three sets were re-run after every change; nothing in the first two sets regressed.

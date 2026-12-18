@@ -39,7 +39,11 @@ pip install -e ".[claude]"  # adds the Anthropic SDK (optional; plain HTTPS work
 ## Use
 
 ```bash
-# A PDF from your Zotero library
+# A paper from your Zotero library, by a few words from its file name
+paperaloud "ritter 2024" -o ~/listen/
+paperaloud "long read" --find               # just list what matches
+
+# Or give the path
 paperaloud "~/Zotero/storage/432LJVBS/Ritter et al. - 2024 - ….pdf" -o ~/listen/
 
 # Best accuracy: fetch the labeled full text (JATS XML) by ID instead of parsing a PDF
@@ -63,6 +67,12 @@ paperaloud paper.pdf --claude --layers figures            # only the figure walk
 
 # Podcast script plus audio made with your Mac's built-in voices
 paperaloud paper.pdf --podcast --audio --voices Samantha,Daniel
+
+# A briefing across several papers: each title, source and abstract in one file
+paperaloud "ritter 2024" "niederer 2022" "lyons 2026" -o ~/listen/ --digest
+
+# A podcast feed for a folder of audio, once the folder is online somewhere
+paperaloud paper.pdf -o ~/listen/ --audio --feed https://example.org/listen
 ```
 
 The main options:
@@ -79,6 +89,9 @@ The main options:
 | `--level expert\|grad\|general` | Who Claude's explanations are written for |
 | `--model` | Claude model (default `claude-sonnet-5-5`, or `$PAPERALOUD_MODEL`) |
 | `--audio`, `--voice`, `--voices`, `--rate` | Make `.m4a` audio with macOS `say` (or espeak-ng on Linux) |
+| `--library FOLDER`, `--find` | Where to search when you give words instead of a file (default `~/Zotero/storage`, or `$PAPERALOUD_LIBRARY`). Only file names are read. |
+| `--digest` | Also write `digest.listen.txt` and `digest.md` covering all the papers given |
+| `--feed URL` | Write `feed.xml` for the audio in the output folder. The folder has to be reachable at URL for a podcast app to use it. |
 
 Claude's responses are cached in `~/.cache/paperaloud/`, so re-running a paper doesn't pay twice.
 
@@ -112,6 +125,7 @@ Pages are read in parallel, so a figure-heavy paper takes a few seconds on a lap
 | Second set, first run before any fixes | 45 | 35 (78%) |
 | Second set, after fixes | 45 | 44 |
 | Third set, first run before any fixes (true held-out) | 23 | 20 (87%) |
+| Third set, after fixes | 23 | 22 |
 
 The "first run" rows are the honest estimate of what to expect on a paper the parser has never seen: roughly four in five come out clean, and the rest usually have one visible problem (a missing legend, a title not found, headings in the wrong place). "No flags" means the automatic checks pass; it does not mean every paragraph is perfect. Around 5-10% of paragraphs in a typical two-column paper are still cut at a page or column break.
 
@@ -127,7 +141,8 @@ It prints one line per paper and flags the ones worth a look (missing figure num
 
 ## Limitations
 
-- **Not yet run for real:** `--claude`, `--podcast`, `--online` and fetching by ID have only been tested against stand-ins (no API key or outside network was available where this was built). `--audio` has only been tested with a fake voice command.
+- **Not yet run for real:** `--claude`, `--podcast`, `--online` and fetching by ID have only been tested against stand-ins (no API key or outside network was available where this was built). `--audio` has only been tested with a fake voice command, and `--feed` has not been tried in a podcast app.
+- Author lists come from the line under the title. They can be incomplete when the list wraps or is set in an unusual way; `--online` gives the full list.
 - The reader page uses your browser's voices. On an iPhone, speech stops when the screen locks. For locked-screen listening, use `--audio` files or a read-aloud app with the `.listen.txt`.
 - Scanned PDFs with no text layer need OCR first (`ocrmypdf in.pdf out.pdf`).
 - Equations and tables are skipped, not read.
