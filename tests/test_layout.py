@@ -83,4 +83,6 @@ def test_label_rows_are_not_prose():
 
 def test_author_names():
     assert _looks_like_name("Davide Ruggero") and _looks_like_name("Jennifer A. Doudna")
+    assert _looks_like_name("Fergal J. Martin and Adam Frankish")
     assert not _looks_like_name("Key Points") and not _looks_like_name("Results and discussion")
+    assert not _looks_like_name("Splicing and translation")

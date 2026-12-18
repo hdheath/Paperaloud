@@ -791,7 +791,10 @@ _NOT_NAMES = frozenset("key points highlights summary abstract introduction back
 
 def _looks_like_name(text: str) -> bool:
     """'Davide Ruggero', 'Jennifer A. Doudna': two to four capitalised name-like words."""
-    parts = text.replace(",", " ").split()
+    if re.search(r",| and | & ", text):
+        people = [p for p in re.split(r",| and | & ", text) if p.strip()]
+        return 1 < len(people) <= 8 and all(_looks_like_name(p.strip()) for p in people)
+    parts = text.split()
     if not 2 <= len(parts) <= 4:
         return False
     if any(p.lower().strip(".") in _NOT_NAMES for p in parts):
@@ -968,10 +971,11 @@ def _drop_false_spaces(page):
             continue
         same_line = min(prev["bottom"], nxt["bottom"]) - max(prev["top"], nxt["top"]) > 0.5 * min(
             prev["bottom"] - prev["top"], nxt["bottom"] - nxt["top"])
-        if same_line and -0.5 * prev["size"] < nxt["x0"] - prev["x1"] < 0.1 * prev["size"]:
+        if same_line and -0.5 * prev["size"] < nxt["x0"] - prev["x1"] < 0.16 * prev["size"]:
             false_keys.add((round(c["x0"], 2), round(c["top"], 2)))
-    if not false_keys:
-        return page
+    n_spaces = sum(1 for c in chars if c["text"] == " ")
+    if len(false_keys) < 10 or len(false_keys) < 0.05 * n_spaces:
+        return page                 # none, or so few that they may be genuine tight spaces
     return page.filter(lambda o: not (o.get("object_type") == "char" and o.get("text") == " "
                                       and (round(o["x0"], 2), round(o["top"], 2)) in false_keys))
 
@@ -988,8 +992,7 @@ def _read_pages(path: str, indices: list[int], x_tol: float = X_TOL, fix_spaces:
             try:
                 page = page.dedupe_chars(tolerance=1)
                 regions = _figure_regions(page)
-                if fix_spaces:
-                    page = _drop_false_spaces(page)
+                page = _drop_false_spaces(page)
                 turned = _sideways_chars(page)
                 if turned:
                     # A landscape page (usually a full-page figure with its legend).
@@ -1065,19 +1068,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     with pdfplumber.open(path) as pdf:
         meta = pdf.metadata or {}
         n_pages = len(pdf.pages[:max_pages] if max_pages else pdf.pages)
-    records = _read_all_pages(str(path), n_pages)
-    if _shattered(records) > 0.02:
-        # Words are falling apart ("r efer ence"). Try dropping space glyphs that sit
-        # between touching letters, then a wider gap allowance; keep the cleanest.
-        best = records
-        for kw in ({"fix_spaces": True}, {"x_tol": 2.2}):
-            trial = _read_all_pages(str(path), n_pages, **kw)
-            if _shattered(trial) < 0.6 * _shattered(best):
-                best = trial
-        if best is not records:
-            records = best
-            paper.warnings.append("Broken word spacing in this PDF was repaired.")
-    for rec in records:
+    for rec in _read_all_pages(str(path), n_pages):
         i = rec["index"]
         if rec.get("error"):
             paper.warnings.append(f"page {i + 1}: could not read ({rec['error']})")
@@ -1360,8 +1351,9 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         if level and not keyword_head and l.bold_prefix and not l.bold and \
                 len(text) - len(l.bold_prefix) > 3:
             level = 0              # a run-in heading with text after it; handled below
-        if keyword_head and l.page == first_page and not sections and text.isupper() and \
-                low in ("method", "methods", "software", "research", "resource", "review"):
+        if (level or keyword_head) and l.page == first_page and not sections and len(text.split()) <= 2 \
+                and low in ("method", "methods", "software", "research", "resource", "review",
+                            "article", "letter", "report", "brief report", "short communication"):
             last = l
             continue               # the article-type banner ("METHOD"), not a section
         if level and not keyword_head and l.page == first_page and (
@@ -1374,7 +1366,9 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         if level and not keyword_head and cur is not None and \
                 cur.kind in ("references", "figure_legends", "abstract"):
             if cur.kind == "abstract":
-                level = 0          # abstracts have no subsections; styled lines are text
+                # Abstracts have no subsections, so styled lines there are text. A clearly
+                # larger heading, though, is the first section of the paper.
+                level = level if l.size >= body + 0.9 and len(text.split()) <= 12 else 0
             else:
                 last = l
                 continue           # stray bold text (figure labels) inside references / legends
