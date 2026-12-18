@@ -52,7 +52,7 @@ _INVISIBLE = re.compile(r"\s*\u2063(?:\s*[,;\u2013\u2014-]?\s*\u2063)*")
 _FIG_REF = (
     r"(?:Supplementa(?:ry|l)\s+|Extended\s+Data\s+|Appendix\s+|Expanded\s+View\s+)?"
     r"(?:Fig(?:ure)?s?\.?|Tables?|Movies?|Videos?|Data(?:sets?)?|Files?|Notes?|Text)\s*"
-    r"(?:(?:S|EV)\s?)?\d+(?:\s?[A-Za-z](?![a-z]))?"
+    r"(?:(?:S|EV)\s?)?\d+(?:[a-z]{1,4}(?![a-z])|\s?[A-Za-z](?![a-z]))?"
     r"(?:\s?[\u2014\u2013-]\s?(?:figure\s+supplements?|source\s+data|video)\s+\d+[A-Za-z]?)?"
     r"(?:\s*(?:[,\u2013\u2014-]|and|&)\s*(?:(?:Fig(?:ure)?s?\.?\s*)?(?:S|EV)?\d+)?(?:\s?[A-Za-z](?![a-z]))?)*"
 )
@@ -134,6 +134,7 @@ _URL = re.compile(r"\s?(?:https?://|www\.)\S+|\s?doi:\s*\S+|\s?\b10\.\d{4,9}/\S+
 
 _SPEECH = [
     (re.compile(r"\b([35])\s?(?:0|\u2032|'|\u2019|\u02b9)\s?(?=[- ]?(?:UTRs?|untranslated|ends?|terminal|terminus|termini|regions?|splice|cap|leader|flank|most|to|-|ss\b|SS\b|RACE|seq|biased|tag|tails?|exons?|sites?))"), r"\1-prime "),
+    (re.compile(r"\b([35])\s?(?:\u2032|'|\u2019)\s?-\s?(?=[A-Za-z])"), r"\1-prime "),
     (re.compile(r"\b([35])\s?(?:\u2032|'|\u2019)"), r"\1-prime"),
     (re.compile(r"\bet\s*al\.(?=\s+[A-Z])"), "and colleagues."),
     (re.compile(r"\bet\s*al\.?(?=\s|,|;|\)|$|\.)"), "and colleagues"),
@@ -256,7 +257,11 @@ def clean_for_listening(text: str, numbered: bool = False, speech: bool = True) 
 
 def clean_caption(caption: str, speech: bool = True) -> str:
     """Make a figure legend readable: panel letters become 'Panel A:'."""
-    text = re.sub(r"\(\s*([A-H])\s*\)\s*", r" Panel \1: ", caption)
-    text = re.sub(r"(?<=[.;]\s)([A-H])\s*[.:]\s+(?=[A-Z])", r"Panel \1: ", text)
-    text = re.sub(r"^([A-H])\s*[.:]\s+(?=[A-Z])", r"Panel \1: ", text)
+    def panel(m):
+        return f" Panel {m.group(1).upper()}: "
+    text = re.sub(r"(?<![A-Za-z0-9])\(\s*([A-Ha-h])\s*\)\s*", panel, caption)       # (A) ...
+    text = re.sub(r"(?:(?<=[.;]\s)|^)([A-Ha-h])\s*\|\s*", panel, text)                # a | ...
+    text = re.sub(r"(?<=[.;]\s)([A-H])\s*[.:]\s+(?=[A-Z])", panel, text)              # A. ...
+    text = re.sub(r"^([A-H])\s*[.:]\s+(?=[A-Z])", panel, text)
+    text = re.sub(r"(?<=[.;]\s)([a-h])\s+(?=[A-Z][a-z])", panel, text)                 # a Schematic ...
     return clean_for_listening(text, numbered=True, speech=speech)

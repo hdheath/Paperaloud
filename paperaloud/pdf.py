@@ -116,6 +116,7 @@ def _color_key(c) -> str:
 
 def _norm(s: str) -> str:
     s = unicodedata.normalize("NFKC", s)
+    s = s.replace("\u02b9", "\u2032").replace("\u00b4", "\u2032")    # prime look-alikes
     return s.replace("\u00ad", "")
 
 
@@ -222,7 +223,7 @@ def _attach_scripts(rows: list[list]) -> list[list]:
             ov = min(a["bottom"], b["bottom"]) - max(a["top"], b["top"])
             if ov < 0.5 * (a["bottom"] - a["top"]):
                 continue
-            if a["x1"] < b["x0"] - 1 or a["x0"] > b["x1"] + b["size"]:
+            if a["x1"] < b["x0"] - b["size"] or a["x0"] > b["x1"] + b["size"]:
                 continue
             if ov > best_ov:
                 best, best_ov = j, ov
@@ -260,13 +261,19 @@ def _apply_scripts(row: list) -> list:
                 continue                                   # footnote and affiliation marks
             if _CITE_SUP.fullmatch(text):
                 ptext = prev["text"] if prev else ""
+                if (prev is not None and prev.get("_refnum")) or re.search(
+                        r"(?i)^\(?(?:figs?|figures?|tables?|refs?|box|eqs?|equations?)\.?$", ptext):
+                    w = dict(w)
+                    w["_refnum"] = True
+                    out.append(w)                          # "Fig. 2", "Refs 7,42" set in small type
+                    continue
                 is_number = bool(re.search(r"\d$", ptext)) or ptext.lower() in _UNITS
                 is_symbol = len(ptext) == 1 and ptext.isalpha()   # m6A, x2
                 if not (close and (is_number or is_symbol)):
                     continue                               # a citation marker
                 if is_number and re.fullmatch(r"\d+", text) and not ptext.lower() in _UNITS:
                     text = "^" + text                      # an exponent: 10^5
-        if prev is not None and close and len(text) <= 6:
+        if prev is not None and close and (len(text) <= 3 or re.fullmatch(r"[\^\d+\u2212-]+", text)):
             merged = dict(prev)
             merged["text"] = prev["text"] + text
             merged["x1"] = max(prev["x1"], w["x1"])
@@ -762,6 +769,20 @@ def _fix_primes(text: str) -> str:
     return _PRIME_FIX.sub(r"\1′ ", text)
 
 
+_NOT_NAMES = frozenset("key points highlights summary abstract introduction background brief significance "
+                       "main text results methods discussion overview graphical author in".split())
+
+
+def _looks_like_name(text: str) -> bool:
+    """'Davide Ruggero', 'Jennifer A. Doudna': two to four capitalised name-like words."""
+    parts = text.replace(",", " ").split()
+    if not 2 <= len(parts) <= 4:
+        return False
+    if any(p.lower().strip(".") in _NOT_NAMES for p in parts):
+        return False
+    return all(re.fullmatch(r"[A-Z][a-z'\u2019-]+|[A-Z]\.?", p) for p in parts)
+
+
 def _style(l: Line) -> tuple:
     """Heading style: type size, font, and whether it is set in capitals."""
     letters = [c for c in l.text if c.isalpha()]
@@ -1219,8 +1240,11 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
 
         level = 1 if keyword_head else (
             _looks_like_heading(l, body, last, nxt) if new_block or l.bold else 0)
-        if level and not keyword_head and l.page == first_page and paper.authors and \
-                paper.authors[0].split()[-1] in text and len(text.split()) <= 14:
+        if level and not keyword_head and l.page == first_page and (
+                (paper.authors and paper.authors[0].split()[-1] in text and len(text.split()) <= 14)
+                or (not sections and _looks_like_name(text))):
+            if not paper.authors:
+                paper.authors = [text.strip()]
             last = l
             continue               # the author line, set in a heading-like style
         if level and not keyword_head and cur is not None and \
@@ -1387,7 +1411,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                               "is shown as 'Introduction'.")
     elif lead and sum(len(x.all_text().split()) for x in lead) < 250:
         paper.sections = paper.sections[first_known:]
-    paper.abstract = re.sub(r"^(abstract|summary)[\s.:]+", "", paper.abstract, flags=re.I)
+    paper.abstract = re.sub(r"^(?:(?:abstract|summary)\b)?[\s.:|]+", "", paper.abstract, flags=re.I)
     paper.figures = sorted(figures.values(), key=_fig_sort_key)
     for f in paper.figures:
         if f.label in cap_page:

@@ -84,6 +84,9 @@ def test_clean_cases(raw, expected):
 def test_caption_panels():
     out = clean_caption("Title here. (A) First panel. (B) Second panel.")
     assert "Panel A: First panel." in out and "Panel B: Second panel." in out
+    out = clean_caption("Overview. a | Precursor mRNAs mature. b | The poly(A) complex. c Schematic of it.")
+    assert "Panel A: Precursor" in out and "Panel B: The poly(A) complex." in out
+    assert "Panel C: Schematic" in out
 
 
 # --- PDF ----------------------------------------------------------------------
