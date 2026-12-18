@@ -946,16 +946,15 @@ def _join_lines_raw(lines: list[str], vocab: Counter) -> str:
     return re.sub(r"\s+", " ", out).strip()
 
 
-def parse_pdf(path, max_pages: int | None = None) -> Paper:
-    paper = Paper(source_format="pdf")
-    all_words, per_page, widths, heights = [], [], {}, {}
-    page_regions: dict[int, list] = {}
-    rotated_pages: set[int] = set()
-    cap_page: dict[str, int] = {}
+def _read_pages(path: str, indices: list[int]) -> list[dict]:
+    """Extract words and figure regions for some pages (runs in a worker process)."""
+    logging.getLogger("pdfminer").setLevel(logging.ERROR)
+    out = []
     with pdfplumber.open(path) as pdf:
-        meta = pdf.metadata or {}
-        pages = pdf.pages[:max_pages] if max_pages else pdf.pages
-        for i, page in enumerate(pages):
+        for i in indices:
+            page = pdf.pages[i]
+            rec = {"index": i, "rotated": False, "regions": [], "words": [],
+                   "width": float(page.width), "height": float(page.height)}
             try:
                 page = page.dedupe_chars(tolerance=1)
                 regions = _figure_regions(page)
@@ -966,25 +965,70 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                     ws = _pdf_extract_words(chars, x_tolerance=X_TOL, y_tolerance=2,
                                             extra_attrs=["fontname", "size", "non_stroking_color"])
                     regions = [_turn_box(r, direction, page.width, page.height) for r in regions]
-                    rotated_pages.add(i)
+                    rec["rotated"] = True
+                    rec["width"], rec["height"] = rec["height"], rec["width"]
                 else:
                     ws = page.extract_words(x_tolerance=X_TOL, y_tolerance=2, use_text_flow=False,
                                             extra_attrs=["fontname", "size", "non_stroking_color"])
-                page_regions[i] = regions
+                keep = []
                 for w in ws:
-                    w["fig"] = bool(regions) and _in_regions(w, regions)
-            except Exception as e:  # damaged page
-                paper.warnings.append(f"page {i + 1}: could not read ({e})")
-                ws = []
-            ws = [w for w in ws if w.get("upright", True)]
-            for w in ws:
-                w["text"] = _norm(re.sub(r"\(cid:\d+\)", "", w["text"]))
-                w["color"] = _color_key(w.get("non_stroking_color"))
-            ws = [w for w in ws if w["text"].strip()]
-            per_page.append(ws)
-            all_words.extend(ws)
-            widths[i], heights[i] = (page.height, page.width) if i in rotated_pages else \
-                (page.width, page.height)
+                    if not w.get("upright", True):
+                        continue
+                    text = _norm(re.sub(r"\(cid:\d+\)", "", w["text"]))
+                    if not text.strip():
+                        continue
+                    keep.append({"text": text, "x0": float(w["x0"]), "x1": float(w["x1"]),
+                                 "top": float(w["top"]), "bottom": float(w["bottom"]),
+                                 "fontname": w["fontname"], "size": float(w["size"]),
+                                 "color": _color_key(w.get("non_stroking_color")),
+                                 "fig": bool(regions) and _in_regions(w, regions)})
+                rec["regions"] = regions
+                rec["words"] = keep
+            except Exception as e:      # a damaged page should not stop the paper
+                rec["error"] = str(e)
+            out.append(rec)
+            page.flush_cache() if hasattr(page, "flush_cache") else None
+    return out
+
+
+def _read_all_pages(path: str, n_pages: int) -> list[dict]:
+    """Read every page, using several processes for long or figure-heavy papers."""
+    try:
+        workers = int(os.environ.get("PAPERALOUD_WORKERS", "0")) or min(os.cpu_count() or 1, 8)
+    except ValueError:
+        workers = 1
+    workers = min(workers, max(1, n_pages // 3))
+    if workers > 1:
+        try:
+            import concurrent.futures as cf
+            # One page per task, so slow figure-heavy pages spread across the workers.
+            with cf.ProcessPoolExecutor(max_workers=workers) as ex:
+                parts = list(ex.map(_read_pages, [path] * n_pages, [[k] for k in range(n_pages)]))
+            return sorted((r for part in parts for r in part), key=lambda r: r["index"])
+        except Exception:
+            pass                        # fall back to one process
+    return _read_pages(path, list(range(n_pages)))
+
+
+def parse_pdf(path, max_pages: int | None = None) -> Paper:
+    paper = Paper(source_format="pdf")
+    all_words, per_page, widths, heights = [], [], {}, {}
+    page_regions: dict[int, list] = {}
+    rotated_pages: set[int] = set()
+    cap_page: dict[str, int] = {}
+    with pdfplumber.open(path) as pdf:
+        meta = pdf.metadata or {}
+        n_pages = len(pdf.pages[:max_pages] if max_pages else pdf.pages)
+    for rec in _read_all_pages(str(path), n_pages):
+        i = rec["index"]
+        if rec.get("error"):
+            paper.warnings.append(f"page {i + 1}: could not read ({rec['error']})")
+        if rec["rotated"]:
+            rotated_pages.add(i)
+        page_regions[i] = rec["regions"]
+        per_page.append(rec["words"])
+        all_words.extend(rec["words"])
+        widths[i], heights[i] = rec["width"], rec["height"]
     if not all_words:
         paper.warnings.append("No text layer found. This PDF may be a scan; run OCR first "
                               "(for example `ocrmypdf in.pdf out.pdf`).")
