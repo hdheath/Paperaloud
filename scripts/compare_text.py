@@ -61,6 +61,8 @@ def missing(ours: str, truth: str, top: int = 5, min_len: int = 25) -> list[str]
             if len(run) > min_len:
                 out.append(" ".join(run))
             run = []
+    if len(run) > min_len:
+        out.append(" ".join(run))
     return sorted(out, key=len, reverse=True)[:top]
 
 
