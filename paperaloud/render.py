@@ -84,10 +84,9 @@ def build_script(paper: Paper, opts: RenderOptions | None = None) -> Script:
         sc.add("text", clean(paper.abstract), section="Abstract")
 
     figs_done: set[str] = set()
-    main_figs = [f for f in paper.figures
-                 if opts.supplementary_figures or not (
-                     re.match(r"S\d", f.label.split()[-1], re.I) or f.label.startswith("Extended"))]
-    fig_by_num = {f.label.split()[-1].upper(): f for f in main_figs if not f.label.startswith("Extended")}
+    main_figs = [f for f in paper.figures if opts.supplementary_figures or not f.supplementary]
+    fig_by_num = {f.label.split()[-1].upper(): f for f in main_figs
+                  if not f.label.startswith("Extended") and " supplement " not in f.label}
 
     def emit_figures_mentioned(raw: str, section: str):
         if opts.figures != "inline":

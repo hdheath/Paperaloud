@@ -1639,10 +1639,14 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 key = "Figure " + (label if label.startswith("S") else "S" + label)
             else:
                 key = "Figure " + label
+            child = re.match(r"\s*[\u2014\u2013-]\s*figure\s+supplement\s+(\d+)", text[m.end(1):], re.I)
+            if child:                       # eLife: "Figure 1—figure supplement 2."
+                key = f"Figure {label} supplement {child.group(1)}"
             cap_lines = _gather_caption(l, by_page, consumed, body, heights, line_gap)
             cap_page.setdefault(key, (l.page, l.top))
             ctext = _join_lines([x.text.strip() for x in cap_lines], vocab)
             ctext = CAPTION_RE.sub("", ctext, count=1).strip(" .:|")
+            ctext = re.sub(r"^[\u2014\u2013-]\s*figure\s+supplement\s+\d+\s*[.:|]?\s*", "", ctext, flags=re.I)
             if key not in figures or len(ctext) > len(figures[key].caption):
                 ftitle = re.split(r"(?<=[a-z0-9)])\.\s", ctext, maxsplit=1)[0]
                 figures[key] = Figure(label=key, caption=ctext, title=ftitle if len(ftitle) < 200 else "")
@@ -2128,6 +2132,9 @@ def _prune_subsections(sec: Section) -> None:
 
 
 def _fig_sort_key(f: Figure):
+    child = re.match(r"Figure (\S+) supplement (\d+)", f.label)
+    if child:
+        return (3, int(re.sub(r"\D", "", child.group(1)) or 0), child.group(2).zfill(3))
     num = f.label.split()[-1]
     supp = 2 if f.label.startswith("Extended") else int(num.upper().startswith("S"))
     digits = re.sub(r"\D", "", num) or "0"

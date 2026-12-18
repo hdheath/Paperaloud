@@ -163,3 +163,20 @@ in the PDF; the figures are picked up for the reader page but there is nothing t
 
 One paper in this set (47 MB, very dense vector figures) takes over three minutes; nearly all of that
 is spent inside the PDF library.
+
+## Check against PubMed Central
+
+For 19 open-access papers in these sets, the parse was compared with PubMed Central's own full text
+(`scripts/compare_text.py`): the share of the reference's six-word sequences that also occur in the parse.
+
+- Recall: median 88% (range 77% to 94%).
+- Precision: median 86%.
+
+This is a strict measure, and most of the gap is not lost text. The longest missing stretches were
+tables, antibody and primer lists, and descriptions of supplementary files (skipped on purpose or not
+in the PDF at all). The parse in turn holds the abstract, digest and acknowledgements, which the
+reference text leaves out.
+
+The comparison did find one real fault that no other check had caught: in a Nature Communications paper
+a table caption inside small-print Methods switched the parser into "table" mode and it never came back,
+losing about 1,400 words of Methods and the whole reference list. That paper went from 72% to 87%.

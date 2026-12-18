@@ -70,6 +70,12 @@ class Figure:
     page: Optional[int] = None          # 0-based PDF page holding the figure (PDF input only)
     bbox: Optional[list] = None         # [x0, top, x1, bottom] of the drawing, if found
 
+    @property
+    def supplementary(self) -> bool:
+        """Figure S1, Extended Data Figure 1, Figure 1 supplement 2: not one of the main figures."""
+        return bool(self.label.startswith("Extended") or " supplement " in self.label
+                    or re.match(r"S\d", self.label.split()[-1], re.I))
+
 
 @dataclass
 class Section:

@@ -252,3 +252,16 @@ def test_equations_and_small_fixes():
     assert _byline_names("Ada Example o , Grace M Sample ,a,b, * and ALAN PLACEHOLDER") == \
         ["Ada Example", "Grace M Sample", "Alan Placeholder"]
     assert _byline_names("Department of Examples, Test University, Nowhere") == []
+
+
+def test_compare_text_script(manuscript, tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("compare_text", "scripts/compare_text.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ours = mod.parsed_text(manuscript)
+    r, p = mod.score(ours, ours)
+    assert r == 100 and p == 100
+    r, p = mod.score(ours, ours + " " + "an extra passage that the parse does not hold at all " * 8)
+    assert r < 100 and p == 100
+    assert mod.missing(ours, ours + " " + " ".join(f"word{i}" for i in range(60)))
