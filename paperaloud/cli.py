@@ -91,6 +91,9 @@ def main(argv=None) -> int:
     ap.add_argument("--library", default=None,
                     help="folder of PDFs to search when an input is words rather than a file, "
                          "e.g. `paperaloud \"ritter 2024\"` (default: $PAPERALOUD_LIBRARY or ~/Zotero/storage)")
+    ap.add_argument("--digest", action="store_true",
+                    help="also write digest.listen.txt and digest.md: a briefing with every input "
+                         "paper's title, source and abstract (plus Claude's overview with --claude)")
     ap.add_argument("--find", action="store_true",
                     help="only list the library PDFs that match the words given, then exit")
     ap.add_argument("--version", action="version", version=f"paperaloud {__version__}")
@@ -148,6 +151,7 @@ def main(argv=None) -> int:
             continue
         print(f"Found {hits[0].name}", file=sys.stderr)
         inputs.append(str(hits[0]))
+    papers = []
     for src in inputs:
         print(f"Reading {src} ...", file=sys.stderr)
         try:
@@ -160,6 +164,7 @@ def main(argv=None) -> int:
             print_outline(paper)
             print()
             continue
+        papers.append(paper)
         if client:
             from .claude import annotate
             layers = tuple(x.strip() for x in args.layers.split(",") if x.strip())
@@ -226,6 +231,17 @@ def main(argv=None) -> int:
             print(f"  note: {w}", file=sys.stderr)
         for f in written:
             print(f"  wrote {f}", file=sys.stderr)
+    if args.digest and papers:
+        from .digest import build_digest
+        folder = Path(args.outdir) if args.outdir else Path.cwd()
+        folder.mkdir(parents=True, exist_ok=True)
+        text, md = build_digest(papers, speech=not args.no_speech)
+        (folder / "digest.listen.txt").write_text(text, encoding="utf-8")
+        (folder / "digest.md").write_text(md, encoding="utf-8")
+        print(f"wrote {folder / 'digest.listen.txt'} and digest.md ({len(papers)} papers)", file=sys.stderr)
+        if args.audio:
+            from .audio import narrate
+            print(f"wrote {narrate(text, folder / 'digest', voice=args.voice, rate=args.rate)}", file=sys.stderr)
     if args.feed:
         from .feed import write_feed
         f = write_feed(args.outdir, args.feed, args.feed_title)

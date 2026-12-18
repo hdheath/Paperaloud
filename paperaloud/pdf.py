@@ -702,6 +702,51 @@ def _body_size(all_words) -> float:
     return max(rivals) if rivals else top
 
 
+def _byline_names(text: str) -> list[str]:
+    """Author names from a byline such as 'Ada Example1,2*, Grace Sample3 and Alan Placeholder1'."""
+    text = re.sub(r"(?<=[a-zé.])(?:\d{1,2}|[*†‡§¶#,]|\s(?=\d))+(?=\s|,|$)", ",", text)   # affiliation marks
+    text = re.sub(r"[*†‡§¶#✉]|\bORCID\b|\(\w\)", " ", text)
+    text = re.sub(r"(?<![A-Za-z.'’-])[a-z](?:\s?,\s?[a-z])*(?![A-Za-z.'’-])", ",", text)   # lone letter marks
+
+    names = []
+    for part in re.split(r",|;| and | & |\band\b", text):
+        part = re.sub(r"\s+", " ", part).strip(" .·•")
+        part = re.sub(r"^(?:By|by|and|&)\s+", "", part)
+        if re.fullmatch(r"et al\.?", part):
+            continue
+        if part.isupper() and len(part) > 5:
+            part = " ".join(w if len(w) <= 2 else w.capitalize() for w in part.split())
+        if part:
+            names.append(part)
+    if re.search(r"\b(?:Universit|Institut|Department|School|College|Cent(?:er|re)|Hospital|Laborator|"
+                 r"Faculty|Division|Program|Foundation|Academy|Consortium)", text):
+        return []                        # an affiliation line
+    good = [n for n in names if _looks_like_name(n) and not re.search(r"\d", n)]
+    return good if names and len(good) >= max(1, 0.6 * len(names)) else []
+
+
+def _find_byline(p1: list, title_lines: list, page_height: float) -> list[str]:
+    """The author list printed under the title on the first page."""
+    if not title_lines:
+        return []
+    bottom = max(l.bottom for l in title_lines)
+    below = sorted((l for l in p1 if l.top >= bottom - 1 and l.top < bottom + 0.3 * page_height
+                    and id(l) not in {id(t) for t in title_lines}), key=lambda l: (l.top, l.x0))
+    for k, l in enumerate(below[:8]):
+        block = [l]
+        for nx in below[k + 1:k + 8]:
+            if abs(nx.size - l.size) < 0.4 and nx.font == l.font and nx.top - block[-1].bottom < 1.5 * l.height:
+                block.append(nx)
+            else:
+                break
+        # Longest run of lines from here that still reads as names.
+        for n in range(len(block), 0, -1):
+            names = _byline_names(" ".join(x.text for x in block[:n]))
+            if len(names) >= 2 or (names and n == 1 and k == 0 and len(l.words) <= 5):
+                return names
+    return []
+
+
 def _mend_breaks(text: str, vocab: Counter) -> str:
     """'long- read' -> 'long-read', 'carcino- genesis' -> 'carcinogenesis' in titles."""
     def fix(m):
@@ -830,7 +875,9 @@ def _fix_primes(text: str) -> str:
 
 
 _NOT_NAMES = frozenset("key points highlights summary abstract introduction background brief significance "
-                       "main text results methods discussion overview graphical author in".split())
+                       "main text results methods discussion overview graphical author in monitoring editor "
+                       "editors reviewing corresponding senior handling academic article research open "
+                       "access original report letter review communicated edited".split())
 
 
 def _looks_like_name(text: str) -> bool:
@@ -839,11 +886,16 @@ def _looks_like_name(text: str) -> bool:
         people = [p for p in re.split(r",| and | & ", text) if p.strip()]
         return 1 < len(people) <= 8 and all(_looks_like_name(p.strip()) for p in people)
     parts = text.split()
-    if not 2 <= len(parts) <= 4:
+    if not 2 <= len(parts) <= 5:
         return False
     if any(p.lower().strip(".") in _NOT_NAMES for p in parts):
         return False
-    return all(re.fullmatch(r"[A-Z][a-z'\u2019-]+|[A-Z]\.?", p) for p in parts)
+    word = (r"[A-Z\u00c0-\u00de][a-z\u00df-\u00ff\u0100-\u017f]+"
+            r"(?:[-'\u2019][A-Za-z\u00c0-\u017f][a-z\u00df-\u00ff\u0100-\u017f]+)*")
+    ok = [bool(re.fullmatch(rf"{word}|O['\u2019]{word}|[A-Z]\.?(?:-?[A-Z]\.?)?", p)) for p in parts]
+    particle = [p in ("de", "la", "van", "von", "der", "den", "di", "del", "da", "dos", "du", "le", "bin", "al", "ten")
+                for p in parts]
+    return all(o or q for o, q in zip(ok, particle)) and ok[0] and ok[-1] and sum(ok) >= 2
 
 
 def _style(l: Line) -> tuple:
@@ -1303,10 +1355,16 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     if meta.get("Author"):
         paper.authors = [a.strip() for a in re.split(r";|,| and ", str(meta["Author"])) if a.strip()
                          and not re.fullmatch(r"(?i)admin(?:istrator)?|user|owner|author|unknown|"
-                                              r"microsoft(?: office user)?|[a-z0-9_-]{1,3}|\W*", a.strip())]
+                                              r"microsoft(?: office user)?|[a-z0-9._-]+|\W*", a.strip())]
     if not paper.authors and byline:
         paper.authors = [a for a in (re.sub(r"[\d*†‡§,\s]+$|^[\d*†‡§,\s]+", "", p)
                                      for p in re.split(r",| and | & ", byline)) if a]
+    printed = _find_byline(p1, title_lines, heights[first_page]) if title_lines else []
+    if printed and (len(printed) > len(paper.authors) or not paper.authors):
+        first = paper.authors[0].split()[-1].lower() if paper.authors else ""
+        fold = lambda t: unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower()
+        if not first or any(fold(first) in fold(n) for n in printed[:3]):
+            paper.authors = printed
     early = " ".join(w["text"] for ws in per_page[:2] for w in ws)
     paper.doi = find_doi(meta, early)
     paper.journal, paper.year = journal_and_year(meta, " ".join(w["text"] for w in (per_page[first_page] if per_page else [])))

@@ -180,3 +180,16 @@ def test_feed(tmp_path):
     enc = items[0].find("enclosure")
     assert enc.get("url").startswith("https://example.org/papers/paper%20one.") and enc.get("type") == "audio/mp4"
     assert "Ada Example et al., J. Test. 2026. We tested it." == items[0].findtext("description")
+
+
+def test_digest(manuscript, sample_pdf, tmp_path):
+    from paperaloud.cli import main
+    from paperaloud.digest import build_digest
+    papers = [parse_pdf(manuscript), parse_pdf(str(sample_pdf))]
+    papers[0].overview = "This one is about a made-up tool."
+    text, md = build_digest(papers)
+    assert text.startswith("Paper briefing. 2 papers.") and "Paper 2 of 2." in text
+    assert "Ada Example and colleagues" in text and "Claude's note. This one is about" in text
+    assert md.count("\n## ") == 2 and "min to listen in full" in md
+    assert main([manuscript, str(sample_pdf), "-o", str(tmp_path), "-f", "txt", "--digest"]) == 0
+    assert (tmp_path / "digest.listen.txt").exists() and (tmp_path / "digest.md").exists()
