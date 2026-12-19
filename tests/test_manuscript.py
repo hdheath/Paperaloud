@@ -342,3 +342,10 @@ def test_shelf_page(manuscript, sample_pdf, tmp_path):
     page = (tmp_path / "index.html").read_text()
     assert page.count('class="card"') == 2 and "not a reader" not in page
     assert "QUIETSEQ" in page and "Ada Example et al." in page and ">EPUB</a>" in page
+
+
+def test_control_characters():
+    from paperaloud.pdf import _norm
+    from paperaloud.epub import escape
+    assert _norm("a be\x00er pa\x00ern\x07 here") == "a better pattern here"
+    assert escape("a <b> \x01c") == "a &lt;b&gt; c"

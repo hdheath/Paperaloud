@@ -13,11 +13,18 @@ import re
 import uuid
 import zipfile
 from datetime import datetime, timezone
-from html import escape
+from html import escape as _escape
 from pathlib import Path
 
 from .model import Paper
 from .render import RenderOptions, build_script
+
+
+
+def escape(text: str) -> str:
+    """HTML-escape, and drop characters that XML does not allow at all."""
+    return _escape(re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", text))
+
 
 _CSS = """body{font-family:serif;line-height:1.5;margin:1em}
 h1{font-size:1.4em;line-height:1.25}h2{font-size:1.2em;margin-top:1.5em}h3{font-size:1.05em}

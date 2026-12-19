@@ -134,6 +134,10 @@ def _norm(s: str) -> str:
     s = unicodedata.normalize("NFKC", s)
     s = s.replace("\u02b9", "\u2032").replace("\u00b4", "\u2032")    # prime look-alikes
     s = s.replace("\u2010", "-").replace("\u2011", "-")              # typographic hyphens
+    if "\x00" in s:
+        # PDFs exported from Google Docs lose the "tt" ligature to a NUL: "be\x00er", "pa\x00ern".
+        s = re.sub(r"(?<=[A-Za-z])\x00(?=[A-Za-z])", "tt", s)
+    s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", s)      # other control characters
     return s.replace("\u00ad", "")
 
 
