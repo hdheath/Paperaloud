@@ -288,3 +288,27 @@ def test_epub(nature_style, tmp_path):
     body = "".join(z.read(n).decode() for n in names if n.startswith("OEBPS/ch"))
     assert "<figcaption><b>Figure 1.</b> Dose changes" in body and "<h2>Results</h2>" in body
     assert "A longer legend" not in body                 # extended data stays out by default
+
+
+def test_table_does_not_swallow_what_follows(tmp_path):
+    path = str(tmp_path / "table.pdf")
+    c = canvas.Canvas(path, pagesize=letter)
+    y = _lines(c, 72, H - 80, "Helvetica-Bold", 12, ["Results"]) - 2
+    y = _lines(c, 72, y, "Helvetica", 11, _wrap(c, FILLER * 6, "Helvetica", 11, W - 144), 14) - 14
+    y = _lines(c, 72, y, "Helvetica", 11, ["Table 1. Doses used in each culture"], 14)
+    for row in ["Culture    Dose    Batch", "A          1.0     one", "B          2.0     two"]:
+        y = _lines(c, 72, y, "Helvetica", 11, [row], 14)
+    # No extra space before what follows: neither line starts a "new block".
+    y = _lines(c, 72, y, "Helvetica", 11, _wrap(c, "After the table the text simply carries on with a full line "
+                                                "of ordinary prose about the cultures, which must not be lost. " * 3,
+                                                "Helvetica", 11, W - 144), 14)
+    y = _lines(c, 72, y, "Helvetica-Bold", 12, ["References"], 14)
+    _lines(c, 72, y, "Helvetica", 11, ["Example A, Sample G. A made-up paper about reporter cultures. J Test. 2020;1:1-2.",
+                                       "Placeholder A. Another made-up paper about doses and batches. J Test. 2021;2:3-4."], 14)
+    c.showPage()
+    c.save()
+    p = parse_pdf(path)
+    body = " ".join(s.all_text() for s in p.sections if s.kind != "references")
+    assert "which must not be lost" in body and "2.0" not in body        # prose kept, cells dropped
+    refs = [s for s in p.sections if s.kind == "references"]
+    assert refs and "Another made-up paper" in refs[0].all_text()

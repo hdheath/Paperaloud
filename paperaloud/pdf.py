@@ -1706,7 +1706,9 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                             and sum(ch.isalpha() or ch == " " for ch in text) > 0.85 * len(text))):
                 in_table = False
             else:
-                if l.fig <= 0.5 and len(l.words) >= 8 and l.x1 - l.x0 > 170:
+                if l.fig <= 0.5 and len(l.words) >= 8 and l.x1 - l.x0 > 170 and (
+                        abs(l.size - main_body) < 0.4
+                        or (small_zone and small_body and abs(l.size - small_body) < 0.4)):
                     table_prose += len(l.words)      # looked like text, treated as table
                 last = l
                 continue

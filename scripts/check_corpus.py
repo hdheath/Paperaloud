@@ -35,7 +35,7 @@ def check(path: Path, outdir: Path | None):
     issues = []
     for w in p.warnings:
         m = re.match(r"About (\d+) words of sentence-like text were skipped as table content", w)
-        if m and int(m.group(1)) > 1000:
+        if m:
             issues.append(f"{m.group(1)} words skipped as table content")
     if not p.title:
         issues.append("no title")
