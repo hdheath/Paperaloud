@@ -427,3 +427,32 @@ def test_coverage_script(manuscript):
     spec.loader.exec_module(mod)
     pct, pages = mod.measure(manuscript[0] if isinstance(manuscript, tuple) else manuscript)
     assert pct > 90 and pages
+
+
+def test_box_in_a_review(tmp_path):
+    """A box (a titled aside in smaller type) becomes its own section, read after the main text,
+    and the paragraph it interrupts carries on."""
+    path = str(tmp_path / "box.pdf")
+    c = canvas.Canvas(path, pagesize=letter)
+    body = _wrap(c, FILLER * 10, "Times-Roman", 10, W - 144)
+    y = _lines(c, 72, H - 80, "Times-Bold", 12, ["Results"]) - 2
+    y = _lines(c, 72, y, "Times-Roman", 10, body[:10] + ["The sentence that the box interrupts starts on this line and"], 13) - 10
+    y = _lines(c, 72, y, "Times-Roman", 9, ["Box 1 | Measuring the signal in culture"], 11.5)
+    y = _lines(c, 72, y, "Times-Bold", 8.5, ["Absolute and relative values"], 11)
+    aside = _wrap(c, "Absolute values are given in molecules per cell, whereas relative values compare two "
+                  "conditions and need no calibration at all. " * 4, "Times-Roman", 8.5, W - 144)
+    y = _lines(c, 72, y, "Times-Roman", 8.5, aside, 11) - 12
+    y = _lines(c, 72, y, "Times-Roman", 10, ["carries on below the box without losing a single word of it."] + body[10:16], 13) - 6
+    y = _lines(c, 72, y, "Times-Bold", 12, ["References"], 14)
+    _lines(c, 72, y, "Times-Roman", 10, ["Example A, Sample G. A made-up paper about reporter cultures. J Test. 2020;1:1-2.",
+                                         "Placeholder A. Another made-up paper about doses and batches. J Test. 2021;2:3-4."], 13)
+    c.showPage()
+    c.save()
+    p = parse_pdf(path)
+    kinds = [s.kind for s in p.sections]
+    assert kinds == ["results", "box", "references"]
+    box = p.sections[1]
+    assert box.title == "Box 1. Measuring the signal in culture"
+    assert box.paragraphs[0].startswith("Absolute and relative values. Absolute values are given")
+    text = p.sections[0].all_text()
+    assert "starts on this line and carries on below the box" in text and "molecules per cell" not in text

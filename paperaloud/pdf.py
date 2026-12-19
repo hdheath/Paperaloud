@@ -41,6 +41,8 @@ CAPTION_RE = re.compile(
     r"^(?:Supplementa(?:ry|l)\s+|Extended\s+Data\s+|Appendix\s+)?(?:Figure|Fig\.?|FIGURE|FIG\.?)\s*"
     r"(S?\d{1,2})(?:\s*[.:|]|\s+(?=[A-Z(0-9\u03b1-\u03c9])|\s*$)"
 )
+# "Box 1 | Clocking mRNA turnover", "Box 2. Promoter dominance" (review journals)
+BOX_RE = re.compile(r"^(?:Box|BOX)\s+(\d{1,2})\s*(?:[|.:]\s*(?=\S)|$)")
 TABLE_RE = re.compile(r"^(?:Supplementary\s+)?(?:Table|TABLE)\s+S?\d+\b")
 NUMBERED_HEADING_RE = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,2}\.?|[IVX]{1,4}\.)\s+[A-Z]")
 DOI_LINE_RE = re.compile(r"^(?:DOI|doi|https?://)\S*[:\s]*\S*$")
@@ -996,7 +998,7 @@ def _style(l: Line) -> tuple:
 
 
 def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heights: dict,
-                    line_gap: float = 3.0) -> list[Line]:
+                    line_gap: float = 3.0, one_page: bool = False) -> list[Line]:
     """Collect the lines of a figure legend by position, not reading order.
 
     Starting from the "Figure N." line, repeatedly take the nearest line just
@@ -1076,6 +1078,8 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
                 best = ((2, first.top, first.x0), first)
                 jumped = True
                 x0, x1 = first.x0, first.x1
+        if best is None and one_page:
+            break
         if best is None and not continued:
             # Cell Press: "(legend continued on next page)", with the rest set as a block of
             # small print on the following page, starting at the next panel letter.
@@ -1100,6 +1104,8 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
             # The legend may run on at the top of the next page.
             nxt = [l for l in by_page.get(last.page + 1, []) if id(l) not in consumed and size_ok(l)
                    and l.top < 0.25 * heights[l.page] and len(l.words) > 3]
+            if nxt and BOX_RE.match(min(nxt, key=lambda l: (l.top, l.x0)).text.strip()):
+                nxt = []                   # a box at the top of the next page is not this legend
             if nxt:
                 best = (None, min(nxt, key=lambda l: (l.top, l.x0)))
             elif last.x1 - last.x0 > 0.9 * (x1 - x0) and not continued:
@@ -1133,7 +1139,7 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
         if len(text) <= 3 and l.x1 - l.x0 < 2.5 * csize and best[0] is not None:
             consumed.add(id(l))         # a stray glyph between two lines ("=" set in a symbol font)
             continue
-        if CAPTION_RE.match(text) or TABLE_RE.match(text):
+        if CAPTION_RE.match(text) or TABLE_RE.match(text) or (BOX_RE.match(text) and l is not start):
             break
         if foot_run and id(l) not in foot_run:
             break
@@ -1616,6 +1622,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     para: list[str] = []
     caption: tuple[str, list[str], float, Line] | None = None   # (label, lines, size, last line)
     in_table = False
+    boxes: list[Section] = []
     table_box = None            # [page, top, bottom] of the table being skipped, or just skipped
     table_prose = 0
     head_size: dict[int, float] = {}
@@ -1758,6 +1765,36 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             in_table = False
             last = l
             continue
+        bm = BOX_RE.match(text)
+        under = None
+        if bm:
+            under = min((x for x in by_page.get(l.page, []) if x is not l and id(x) not in consumed
+                         and 0 <= x.top - l.bottom < 2.5 * l.height and x.x0 < l.x1 and x.x1 > l.x0
+                         and len(x.words) >= 3), key=lambda x: (x.top, x.x0), default=None)
+        if bm and len(l.words) <= 25 and l.size < main_body + 0.5 and not in_table and \
+                under is not None and under.size < main_body - 0.3 and \
+                abs(under.size - l.size) <= 1.1 and (l.size < main_body - 0.1 or l.bold):
+            # A box in a review: a titled aside in smaller type. Collected by position like a
+            # legend, so it neither interrupts the paragraph around it nor gets lost.
+            nxt = under
+            box_lines = _gather_caption(l, by_page, consumed, max(main_body, l.size + 0.5), heights,
+                                        line_gap, one_page=True)
+            title_n = 1
+            while title_n < len(box_lines) and abs(box_lines[title_n].size - l.size) < 0.2 \
+                    and box_lines[title_n].bold == l.bold and title_n < 3 \
+                    and abs(box_lines[title_n].size - nxt.size) > 0.2:
+                title_n += 1
+            btitle = _join_lines([x.text.strip() for x in box_lines[:title_n]], vocab)
+            btitle = re.sub(r"^(?:Box|BOX)\s+(\d+)\s*[|.:]?\s*", r"Box \1. ", btitle).strip(" .")
+            body_lines = box_lines[title_n:]
+            btext = _join_lines(
+                [x.text.strip() + ("." if x.bold and len(x.words) <= 9 and x.text.strip()[-1:].isalnum()
+                                   and k + 1 < len(body_lines) and not body_lines[k + 1].bold else "")
+                 for k, x in enumerate(body_lines)], vocab)     # a bold sub-heading inside the box
+            btext = btext[:1].upper() + btext[1:]       # a small-caps first word comes out lower case
+            if len(btext.split()) >= 25:
+                boxes.append(Section(title=btitle, kind="box", paragraphs=[btext]))
+            continue                # (`last` stays: the text around the box carries on)
         if TABLE_RE.match(text) and new_block:
             flush_para()
             in_table = True
@@ -2070,6 +2107,11 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 for sec in s.walk():
                     if paper.abstract in sec.paragraphs:
                         sec.paragraphs.remove(paper.abstract)
+    if boxes:
+        # Boxes are read after the main text, before the methods and back matter.
+        at = next((i for i, x in enumerate(sections)
+                   if x.kind in ("methods", "references", "acknowledgments", "supplementary")), len(sections))
+        sections[at:at] = boxes
     paper.sections = [s for s in sections if s.kind != "abstract" or not paper.abstract
                       or " ".join(s.paragraphs) != paper.abstract]
     _rejoin_split_paragraphs(sections)
@@ -2283,7 +2325,7 @@ def _rejoin_split_paragraphs(sections: list[Section]) -> None:
     """
     flat: list[tuple[Section, str]] = []
     for s in sections:
-        if s.kind in ("references", "figure_legends"):
+        if s.kind in ("references", "figure_legends", "box"):
             continue
         for sec in s.walk():
             for p in sec.paragraphs:
