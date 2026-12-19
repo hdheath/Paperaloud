@@ -2162,6 +2162,19 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                        len(paper.sections))
     lead = paper.sections[:first_known]
     has_intro = any(s.kind == "introduction" for s in paper.sections)
+    # A first-page paragraph cut off by the affiliations at the foot of the page carries on at
+    # the top of the next page, starting in lower case: put the two halves together.
+    fr = front[0]
+    i = 0
+    while i < len(fr):
+        if len(fr[i].split()) >= 25 and not _ENDS.search(fr[i]) and not _front_matter_junk(fr[i]) \
+                and fr[i][:120] not in paper.abstract:
+            j = next((k for k in range(i + 1, min(i + 5, len(fr))) if re.match(r"[a-z]", fr[k])
+                      and not _front_matter_junk(fr[k])), None)
+            if j is not None:
+                fr[i] = fr[i] + " " + fr.pop(j)
+                continue
+        i += 1
     pool = [p for p in front[0]]
     for x in lead:
         for sec in x.walk():
@@ -2176,7 +2189,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         while paper.sections and paper.sections[0].kind == "other" and \
                 len(paper.sections[0].all_text().split()) < 40:
             paper.sections.pop(0)          # title-page lines styled like headings
-        if not has_intro and sum(len(p.split()) for p in opening) >= 80:
+        if not has_intro and sum(len(p.split()) for p in opening) >= 50:
             paper.sections.insert(0, Section(title="Introduction", kind="introduction",
                                              paragraphs=opening))
     elif not has_intro and sum(len(p.split()) for p in intro) >= 120 and first_known < len(paper.sections):
@@ -2186,6 +2199,14 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                               "is shown as 'Introduction'.")
     elif lead and sum(len(x.all_text().split()) for x in lead) < 250:
         paper.sections = paper.sections[first_known:]
+    if has_intro and paper.abstract and paper.sections and paper.sections[0].kind == "introduction" \
+            and paper.sections[0].title.lower().strip() not in ("introduction", "main"):
+        # A lead-in paragraph between the abstract and a first heading such as "Background".
+        opening = [p for p in front[0] if len(p.split()) >= 50 and not _front_matter_junk(p)
+                   and _readable(p)
+                   and abstract_core[:120] not in p and p[:120] not in paper.abstract]
+        if opening and paper.sections[0].paragraphs[:1] != opening[:1]:
+            paper.sections[0].paragraphs[:0] = opening
     if paper.sections and paper.sections[0].kind == "introduction":
         _rejoin_split_paragraphs(paper.sections[:1])     # an unheaded introduction is assembled late
     paper.abstract = re.sub(r"^(?:(?:abstract|summary)\b)?[\s.:|]+", "", paper.abstract, flags=re.I)
