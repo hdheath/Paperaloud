@@ -950,6 +950,7 @@ def _fix_primes(text: str) -> str:
     text = re.sub(r"\b([35])\s?[09]\s?(?=-)", r"\1′", text)
     text = re.sub(r"\b([35])\s?9\s(?=(?:splice|ss|UTR|end|exon|terminal|cap|most)\b)", r"\1′ ", text)
     text = re.sub(r"\b([35]) ′(?=[ -])", r"\1′", text)       # prime set in a symbol font
+    text = re.sub(r"\b([35])\s?\u00a2", "\\1\u2032", text)   # prime that extracts as a cent sign
     return _PRIME_FIX.sub(r"\1′ ", text)
 
 

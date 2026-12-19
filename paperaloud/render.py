@@ -141,7 +141,7 @@ def to_text(sc: Script, opts: RenderOptions | None = None) -> str:
     out = []
     for b in sc.blocks:
         if b.kind == "title":
-            out.append(b.text + ".")
+            out.append(b.text.rstrip(".") + ".")
         elif b.kind == "meta":
             out.append(b.text)
         elif b.kind == "heading":
@@ -155,7 +155,10 @@ def to_text(sc: Script, opts: RenderOptions | None = None) -> str:
             out.append(f"{opts.note_label}. {b.text} End of note.")
         else:
             out.append(b.text)
-    return "\n\n".join(x.strip() for x in out if x.strip()) + "\n"
+    # A voice needs a stop between blocks: bullet points and cut paragraphs often lack one.
+    out = [x.strip() for x in out if x.strip()]
+    out = [x + "." if re.search(r"[A-Za-z0-9)\]%]$", x) else x for x in out]
+    return "\n\n".join(out) + "\n"
 
 
 def to_markdown(sc: Script, opts: RenderOptions | None = None) -> str:
