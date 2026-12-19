@@ -1009,6 +1009,7 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
     last = start
     jumped = False
     continued = False
+    foot_run: set = set()
     # Author manuscripts often set the legend title in one size and the legend
     # itself, starting "(A) ...", in another directly underneath.
     title_end = start
@@ -1095,6 +1096,30 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
                    and l.top < 0.25 * heights[l.page] and len(l.words) > 3]
             if nxt:
                 best = (None, min(nxt, key=lambda l: (l.top, l.x0)))
+            elif last.x1 - last.x0 > 0.9 * (x1 - x0) and not continued:
+                # Elsevier: a full-width legend that fills the foot of its page carries on as a
+                # block of the same small print at the foot of the next page.
+                foot = sorted((l for l in by_page.get(last.page + 1, []) if id(l) not in consumed
+                               and abs(l.size - csize) <= 0.3 and l.size < body - 0.3),
+                              key=lambda l: -l.top)
+                run = []
+                for l in foot:
+                    if not run and l.bottom < 0.85 * heights[l.page]:
+                        break
+                    if run and run[-1].top - l.bottom > line_gap + 4:
+                        break
+                    run.append(l)
+                if len(run) >= 2 and not CAPTION_RE.match(run[-1].text.strip()) \
+                        and max(l.x1 - l.x0 for l in run) > 0.9 * (x1 - x0) \
+                        and not any(CAPTION_RE.match(l.text.strip()) for l in run):
+                    first = run[-1]
+                    above = [l for l in by_page.get(last.page + 1, []) if l.bottom <= first.top + 1
+                             and first.top - l.bottom < line_gap + 1 and abs(l.size - csize) <= 0.3]
+                    if not above:
+                        best = (None, first)
+                        continued = True
+                        foot_run = {id(l) for l in run}
+                        x0, x1 = first.x0, first.x1
         if best is None:
             break
         l = best[1]
@@ -1104,7 +1129,9 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
             continue
         if CAPTION_RE.match(text) or TABLE_RE.match(text):
             break
-        if continued and best[0] is not None and not re.match(r"\(?[A-Z](?:\s?[\u2013-]\s?[A-Z]| and [A-Z])?\)", text) \
+        if foot_run and id(l) not in foot_run:
+            break
+        if continued and not foot_run and best[0] is not None and not re.match(r"\(?[A-Z](?:\s?[\u2013-]\s?[A-Z]| and [A-Z])?\)", text) \
                 and (re.search(r"[.!?)]$", last.text.strip()) and last.x1 < x1 - 3 * csize
                      or l.top - last.bottom > line_gap + 1.5):
             break                       # the continued block is over; what follows is other small print
