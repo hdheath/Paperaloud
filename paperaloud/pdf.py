@@ -716,6 +716,12 @@ def _strip_contents_pages(lines: list[Line], paper: Paper) -> list[Line]:
         titled = any(re.fullmatch(r"(?:table of )?contents|list of (?:figures|tables)", l.text.strip().lower())
                      for l in ls)
         frac = entries / len(ls)
+        # A page that is mostly a plot has many number-only lines (axis ticks) but also real
+        # paragraphs; a contents page has none.
+        prose = sum(1 for l in ls if len(l.words) >= 9 and not entry.search(l.text.strip())
+                    and not re.search(r"(?:\.\s?){4,}", l.text))
+        if not titled and prose >= 6:
+            continue
         if titled or frac >= 0.6 or (page - 1 in drop and frac >= 0.35):
             drop.add(page)
     if drop:
@@ -1696,7 +1702,8 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         if len(text) == 1 and text.isupper() and l.size > 1.8 * body:
             dropcap[:] = [text, l.page]     # a drop capital; rejoin it with the next line
             continue
-        if len(text) <= 2 and not text.isalnum() or (len(text) <= 2 and l.size < body - 1):
+        if len(text) <= 2 and not text.isalnum() or (len(text) <= 2 and l.size < body - 1) or \
+                (len(text) <= 5 and not any(ch.isalnum() for ch in text)):
             continue          # stray glyphs (superscript primes, symbols); keep `last` unchanged
         nxt = lines[idx + 1] if idx + 1 < len(lines) else None
         new_block = (last is None or l.page != last.page or l.col != last.col
@@ -1816,6 +1823,15 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             cur_sub = None
             dangling.clear()
             body = small_body
+        if not small_zone and l.size < main_body - 0.5 and len(l.words) < 9 and not in_table and \
+                (cur is None or cur.kind not in ("references", "acknowledgments", "supplementary", "methods")):
+            # Text inside a plot (axis titles, a legend box headed "Methods") comes as a cluster
+            # of short lines in small type; a real heading in small type is followed by prose.
+            near = [x for x in lines[max(0, idx - 3):idx] + lines[idx + 1:idx + 4]
+                    if x.page == l.page and id(x) not in consumed]
+            if sum(1 for x in near if x.size < main_body - 0.5 and
+                   (len(x.words) < 9 or x.size < main_body - 2)) >= 4:
+                continue            # (`last` stays: the paragraph around the plot carries on)
         low = re.sub(r"^[\dIVX.\s]+", "", text.lower()).strip(" .:")
         keyword_head = low in MAJOR_WORDS and new_block and l.size >= main_body - 3 and \
             (l.bold or l.size >= body + 0.4 or text.isupper() or len(text.split()) <= 4)
