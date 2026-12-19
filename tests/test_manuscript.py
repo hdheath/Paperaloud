@@ -265,3 +265,26 @@ def test_compare_text_script(manuscript, tmp_path):
     r, p = mod.score(ours, ours + " " + "an extra passage that the parse does not hold at all " * 8)
     assert r < 100 and p == 100
     assert mod.missing(ours, ours + " " + " ".join(f"word{i}" for i in range(60)))
+
+
+def test_epub(nature_style, tmp_path):
+    import zipfile
+    from xml.etree import ElementTree as ET
+    from paperaloud.epub import to_epub
+    p = parse_pdf(nature_style)
+    p.title = "Dose & signal <in> cells"
+    out = to_epub(p, tmp_path / "paper.epub", pdf_path=nature_style)
+    z = zipfile.ZipFile(out)
+    first = z.infolist()[0]
+    assert first.filename == "mimetype" and first.compress_type == zipfile.ZIP_STORED
+    assert z.read("mimetype") == b"application/epub+zip"
+    names = z.namelist()
+    for n in names:
+        if n.endswith((".xhtml", ".opf", ".xml")):
+            ET.fromstring(z.read(n))                     # well-formed
+    opf = z.read("OEBPS/content.opf").decode()
+    assert "Dose &amp; signal &lt;in&gt; cells" in opf and 'properties="nav"' in opf
+    assert any(n.endswith(".jpg") for n in names)        # the figure picture is inside
+    body = "".join(z.read(n).decode() for n in names if n.startswith("OEBPS/ch"))
+    assert "<figcaption><b>Figure 1.</b> Dose changes" in body and "<h2>Results</h2>" in body
+    assert "A longer legend" not in body                 # extended data stays out by default

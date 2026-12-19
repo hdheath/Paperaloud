@@ -46,8 +46,9 @@ def main(argv=None) -> int:
     ap.add_argument("inputs", nargs="+", help="PDF or JATS XML files, or a PMCID / PMID / DOI to fetch")
     ap.add_argument("-o", "--outdir", default=None, help="output folder (default: next to each input)")
     ap.add_argument("-f", "--format", default="txt,md,html",
-                    help="comma list of txt, md, html, json (default: txt,md,html). "
-                         "html is a reader page that speaks the paper in your browser")
+                    help="comma list of txt, md, html, epub, json (default: txt,md,html). "
+                         "html is a reader page that speaks the paper in your browser; "
+                         "epub opens in e-book and read-aloud apps")
     ap.add_argument("--no-images", action="store_true",
                     help="leave figure images out of the html reader (smaller file)")
     ap.add_argument("--outline", action="store_true", help="print the detected structure and exit")
@@ -198,6 +199,11 @@ def main(argv=None) -> int:
             pdf_for_images = src if (p.exists() and src.lower().endswith(".pdf")) else None
             f.write_text(to_html(paper, opts, pdf_for_images, images=not args.no_images), encoding="utf-8")
             written.append(f)
+        if "epub" in formats:
+            from .epub import to_epub
+            pdf_for_images = src if (p.exists() and src.lower().endswith(".pdf")) else None
+            written.append(to_epub(paper, stem.with_suffix(".epub"), opts, pdf_for_images,
+                                   images=not args.no_images))
         if "json" in formats:
             f = stem.with_suffix(".json")
             f.write_text(to_json(paper, sc), encoding="utf-8")

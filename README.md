@@ -19,6 +19,7 @@ Read-aloud apps stumble on papers. They read citations out loud ("Smith et al., 
    - `paper.html`: a **reader page** that speaks the paper in your browser. It highlights each sentence as it's read, shows each figure next to its description, and lets you tap any sentence to start there. It works on a phone. Speed, voice, and whether to read figure descriptions are adjustable.
    - `paper.listen.txt`: plain prose for any text-to-speech app (ElevenReader, Speechify, Voice Dream, NaturalReader, Apple Speak Screen)
    - `paper.md`: the same content with headings
+   - `paper.epub` (with `-f epub`): one chapter per section, figures with their pictures. It opens in e-book and read-aloud apps, which keep playing with the phone locked. The browser reader page usually stops when the screen locks.
    - `paper.json` (on request): the full structure
 2. **`--claude` mode** adds Claude's explanations on top. Each one is labelled as *Claude's note*, so you can always tell the authors' words from the explanation:
    - **overview**: the question the paper asks, why it matters, and a roadmap
@@ -150,6 +151,7 @@ Across 45 papers also held by PubMed Central the median was 90% of the reference
 
 ## Limitations
 
+- The EPUB is built to the EPUB 3 layout and its files are checked for well-formed XML, but it has not been run through `epubcheck` or opened in a reader app yet.
 - **Not yet run for real:** `--claude`, `--podcast`, `--online` and fetching by ID have only been tested against stand-ins (no API key or outside network was available where this was built). `--audio` has only been tested with a fake voice command, and `--feed` has not been tried in a podcast app.
 - Author lists come from the line under the title. They can be incomplete when the list wraps or is set in an unusual way; `--online` gives the full list.
 - The reader page uses your browser's voices. On an iPhone, speech stops when the screen locks. For locked-screen listening, use `--audio` files or a read-aloud app with the `.listen.txt`.
