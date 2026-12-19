@@ -140,7 +140,9 @@ def _norm(s: str) -> str:
         # PDFs exported from Google Docs lose the "tt" ligature to a NUL: "be\x00er", "pa\x00ern".
         s = re.sub(r"(?<=[A-Za-z])\x00(?=[A-Za-z])", "tt", s)
     s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", s)      # other control characters
-    return s.replace("\u00ad", "")
+    # A soft hyphen that made it into the PDF is a printed hyphen: some journals (Nature Reviews)
+    # set every hyphen that way, "RNA\u00adbinding" included. Line-end ones are rejoined later.
+    return s.replace("\u00ad", "-")
 
 
 def _is_bold(font: str) -> bool:
