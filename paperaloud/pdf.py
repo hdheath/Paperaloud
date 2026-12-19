@@ -2228,9 +2228,11 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
 
 
 _JUNK_RE = re.compile(
-    r"\b(?:University|Department|Institute|Laboratory of|School of|Hospital|Center for|Centre for|"
-    r"Correspond|E-?mail|These authors contributed|equal contribution|Present address|ORCID|"
-    r"Received|Accepted|Published online|Keywords|Edited by|Reviewed by|Article history)\b|@", re.I)
+    # Capitalised on purpose: "the university", "we received" and "accepted" are ordinary prose.
+    r"\b(?:University|UNIVERSITY|Department|DEPARTMENT|Institute|INSTITUTE|Laboratory of|School of|Hospital|"
+    r"Center for|Centre for|[Cc]orrespond|[Ee]-?mail|[Tt]hese authors contributed|[Ee]qual contribution|"
+    r"[Pp]resent address|ORCID|Received|RECEIVED|Accepted|ACCEPTED|[Pp]ublished online|[Kk]eywords|KEYWORDS|"
+    r"Edited by|Reviewed by|Article history|ARTICLE HISTORY)\b|@")
 
 
 def _front_matter_junk(p: str) -> bool:
@@ -2238,9 +2240,11 @@ def _front_matter_junk(p: str) -> bool:
     words = p.split()
     if p.count(",") >= 4 and sum(w[:1].isupper() or w in ",&" for w in words) > 0.75 * len(words):
         return True                    # a list of names
-    hits = len(_JUNK_RE.findall(p)) + len(re.findall(r"www\.|https?:", p))
-    # One web address in a long paragraph of prose ("mRNAs listed at http://...") is not metadata.
-    return (hits >= 2 and hits >= len(words) / 50) or (hits == 1 and len(words) < 60)
+    marks = len(_JUNK_RE.findall(p))
+    hits = marks + len(re.findall(r"www\.|https?:", p))
+    # Web addresses in a long paragraph of prose ("mRNAs listed at http://...") are not metadata.
+    return (hits >= 2 and hits >= len(words) / 50 and (marks or len(words) < 60)) \
+        or (hits == 1 and len(words) < 60)
 
 
 _ENDS = re.compile(r"[.!?:;)\]\"”’]$")
