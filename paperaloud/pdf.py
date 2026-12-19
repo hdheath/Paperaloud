@@ -1195,6 +1195,13 @@ def _readable(text: str) -> bool:
     return True
 
 
+def _box_is_prose(text: str) -> bool:
+    """A box that is really a table or a list of abbreviations is not worth reading out."""
+    words = text.split()
+    glue = sum(1 for w in words if w.lower().strip(".,;:()") in _FUNCTION_WORDS)
+    return _readable(text) and glue >= 0.2 * len(words)
+
+
 _HYPHEN_SLIP = re.compile(r"\b(\w+)-\s?([a-z])\s([a-z]{2,})\b")
 
 
@@ -1820,7 +1827,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                                        and k + 1 < len(keep) and not keep[k + 1].bold else "")
                      for k, x in enumerate(keep)], vocab)
                 btext = btext[:1].upper() + btext[1:]
-                if len(btext.split()) >= 25:
+                if len(btext.split()) >= 25 and _box_is_prose(btext):
                     boxes.append(Section(title=btitle, kind="box", paragraphs=[btext]))
                 continue
         if bm and len(l.words) <= 25 and l.size < main_body + 0.5 and not in_table and \
@@ -1844,7 +1851,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                                    and k + 1 < len(body_lines) and not body_lines[k + 1].bold else "")
                  for k, x in enumerate(body_lines)], vocab)     # a bold sub-heading inside the box
             btext = btext[:1].upper() + btext[1:]       # a small-caps first word comes out lower case
-            if len(btext.split()) >= 25:
+            if len(btext.split()) >= 25 and _box_is_prose(btext):
                 boxes.append(Section(title=btitle, kind="box", paragraphs=[btext]))
             continue                # (`last` stays: the text around the box carries on)
         if TABLE_RE.match(text) and new_block:
