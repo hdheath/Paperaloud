@@ -40,8 +40,9 @@ def grams(w: list[str]) -> list[str]:
 
 def parsed_text(pdf: str) -> str:
     p = parse_pdf(pdf)
-    return " ".join([p.abstract] + [s.all_text() for s in p.sections if s.kind != "references"]
-                    + [f.caption for f in p.figures])
+    body = [sec.title + " " + " ".join(sec.paragraphs)
+            for s in p.sections if s.kind != "references" for sec in s.walk()]
+    return " ".join([p.title, p.abstract] + body + [f.caption for f in p.figures])
 
 
 def score(ours: str, truth: str) -> tuple[float, float]:

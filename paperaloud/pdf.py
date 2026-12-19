@@ -166,6 +166,38 @@ def _make_line(page_no, words) -> Line:
     return ln
 
 
+_LIGATURES = {"fi", "fl", "ff", "ffi", "ffl", "\ufb01", "\ufb02", "\ufb00", "\ufb03", "\ufb04"}
+
+
+def _merge_ligatures(row: list) -> list:
+    """Glue a ligature set in its own font back onto its word, going by the gaps.
+
+    "identi" + "fi" + "ed" arrive as three words with no space between them, while
+    "new" + "fi" + "ltered" has a real space on the left. The geometry settles what
+    the letters alone cannot ("newfiltered" or "new filtered").
+    """
+    if not any(w["text"] in _LIGATURES for w in row):
+        return row
+    ws = sorted(row, key=lambda w: w["x0"])
+    out: list = []
+    glue_next = False
+    for w in ws:
+        tight = 0.12 * w["size"]
+        if out and (glue_next or w["text"] in _LIGATURES) and \
+                -0.6 * w["size"] < w["x0"] - out[-1]["x1"] < tight and \
+                abs(w["size"] - out[-1]["size"]) < 1.0 and \
+                min(w["bottom"], out[-1]["bottom"]) - max(w["top"], out[-1]["top"]) > 0:
+            prev = out[-1]
+            out[-1] = dict(prev, text=prev["text"] + w["text"], x1=max(prev["x1"], w["x1"]),
+                           top=min(prev["top"], w["top"]) if w["text"] not in _LIGATURES else prev["top"],
+                           bottom=max(prev["bottom"], w["bottom"]) if w["text"] not in _LIGATURES else prev["bottom"])
+            glue_next = w["text"] in _LIGATURES
+            continue
+        out.append(w)
+        glue_next = w["text"] in _LIGATURES
+    return out
+
+
 def _group_lines(page_no, words, tol=2.5) -> list[Line]:
     """Group words that share a baseline into lines."""
     words = sorted(words, key=lambda w: (round(w["bottom"], 0), w["x0"]))
@@ -208,7 +240,7 @@ def _group_lines(page_no, words, tol=2.5) -> list[Line]:
             target.extend(row)
         else:
             merged_rows.append(row)
-    rows = merged_rows
+    rows = [_merge_ligatures(r) for r in merged_rows]
     rows = _attach_scripts(rows)
     out = []
     for row in rows:
