@@ -1984,6 +1984,22 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                               "table seems to be missing, this is where it went.")
     for s in paper.sections:
         _prune_subsections(s)
+    # A very short "heading" that interrupts a sentence is a label from a figure
+    # (an axis title, a gene name), not a heading: put the text back together.
+    for s in paper.sections:
+        i = 0
+        while i < len(s.subsections):
+            sub = s.subsections[i]
+            host = s.subsections[i - 1] if i > 0 else s
+            before = host.paragraphs[-1] if host.paragraphs else ""
+            if len(sub.title.split()) <= 3 and sub.paragraphs and before and not sub.subsections \
+                    and not re.search(r"[.!?:)\]\"”’]$", before.strip()) \
+                    and sub.title.lower().strip(" .:") not in MAJOR_WORDS:
+                host.paragraphs[-1] = _join_lines([before, sub.paragraphs[0]], vocab)
+                host.paragraphs.extend(sub.paragraphs[1:])
+                del s.subsections[i]
+                continue
+            i += 1
 
     if paper.title:
         paper.title = _mend_breaks(_fix_ligatures(paper.title), vocab)
