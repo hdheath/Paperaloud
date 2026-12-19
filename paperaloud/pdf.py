@@ -1548,6 +1548,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     para: list[str] = []
     caption: tuple[str, list[str], float, Line] | None = None   # (label, lines, size, last line)
     in_table = False
+    table_prose = 0
     head_size: dict[int, float] = {}
     head_style: dict[int, tuple] = {}
     last: Line | None = None
@@ -1694,9 +1695,16 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         if in_table:
             if (abs(l.size - body) < 0.4 or (small_zone and small_body and abs(l.size - small_body) < 0.4
                                              and l.fig <= 0.5)) \
-                    and new_block and len(text.split()) > 6:
+                    and len(text.split()) > 6 and (
+                        new_block
+                        # A paragraph carried over from the previous page starts mid-flow, so it
+                        # is not a "new block"; a full line of prose outside the table's box is.
+                        or (l.fig <= 0.5 and l.x1 - l.x0 > 170 and len(text.split()) >= 8
+                            and sum(ch.isalpha() or ch == " " for ch in text) > 0.85 * len(text))):
                 in_table = False
             else:
+                if l.fig <= 0.5 and len(l.words) >= 8 and l.x1 - l.x0 > 170:
+                    table_prose += len(l.words)      # looked like text, treated as table
                 last = l
                 continue
 
@@ -1955,6 +1963,9 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     paper.sections = [s for s in sections if s.kind != "abstract" or not paper.abstract
                       or " ".join(s.paragraphs) != paper.abstract]
     _rejoin_split_paragraphs(sections)
+    if table_prose > 250:
+        paper.warnings.append(f"About {table_prose} words of prose-like lines were skipped as table content; "
+                              "if the text after a table looks short, please report this PDF.")
     for s in paper.sections:
         _prune_subsections(s)
 
