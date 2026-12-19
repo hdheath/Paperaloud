@@ -45,6 +45,12 @@ def classify_heading(title: str) -> str:
     if re.fullmatch(r"\W*(?:\d+\.?\s+)?(?:perspectives?|outlook|future (?:directions|perspectives|work)|"
                     r"closing remarks|final remarks)\W*", t):
         return "conclusion"
+    if re.fullmatch(r"\W*(?:highlights|key points|research in context|significance|etoc blurb|"
+                    r"in this issue|at a glance)\W*", t):
+        return "digest"
+    if re.search(r"competing interest|^\W*declarations?\W*$|^\W*abbreviations\W*$|additional files?\W*$|"
+                 r"^\W*(?:web resources|urls|accession codes?)\W*$|declaration of", t):
+        return "supplementary" if "additional file" in t else "acknowledgments"
     if re.search(r"online content|author information|additional information|reporting summary|"
                  r"ethics declaration|^\W*contributions\W*$|availability|peer review|disclosures?\W*$|authors.{0,3}contributions?|^\W*notes?\W*$|consent|ethic(?:s|al) (?:approval|statement)|^\W*data access\W*$|^\W*accession numbers?\W*$|"
                  r"supplementa(?:ry|l) materials?\W*$|publisher.s note|rights and permissions", t):
