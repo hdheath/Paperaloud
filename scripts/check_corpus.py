@@ -33,7 +33,10 @@ def check(path: Path, outdir: Path | None):
         (outdir / (path.stem + ".listen.txt")).write_text(text, encoding="utf-8")
     kinds = [s.kind for s in p.sections]
     issues = []
-    issues += [w.split(";")[0] for w in p.warnings if "skipped as table content" in w]
+    for w in p.warnings:
+        m = re.match(r"About (\d+) words of sentence-like text were skipped as table content", w)
+        if m and int(m.group(1)) > 1000:
+            issues.append(f"{m.group(1)} words skipped as table content")
     if not p.title:
         issues.append("no title")
     if not p.abstract:

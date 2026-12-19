@@ -1692,6 +1692,9 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             in_table = True
             last = l
             continue
+        if in_table and len(text.split()) <= 5 and \
+                re.sub(r"^[\dIVX.\s]+", "", text.lower()).strip(" .:") in MAJOR_WORDS:
+            in_table = False           # "References", "Discussion": the table is over
         if in_table:
             if (abs(l.size - body) < 0.4 or (small_zone and small_body and abs(l.size - small_body) < 0.4
                                              and l.fig <= 0.5)) \
@@ -1964,8 +1967,9 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                       or " ".join(s.paragraphs) != paper.abstract]
     _rejoin_split_paragraphs(sections)
     if table_prose > 250:
-        paper.warnings.append(f"About {table_prose} words of prose-like lines were skipped as table content; "
-                              "if the text after a table looks short, please report this PDF.")
+        paper.warnings.append(f"About {table_prose} words of sentence-like text were skipped as table content. "
+                              "That is expected for tables with long text cells; if the text after a "
+                              "table seems to be missing, this is where it went.")
     for s in paper.sections:
         _prune_subsections(s)
 
