@@ -233,7 +233,10 @@ def main(argv=None) -> int:
             from .player import to_html
             f = stem.with_suffix(".html")
             pdf_for_images = src if (p.exists() and src.lower().endswith(".pdf")) else None
-            f.write_text(to_html(paper, opts, pdf_for_images, images=not args.no_images), encoding="utf-8")
+            from .pronounce import load_list as _load_terms
+            f.write_text(to_html(paper, opts, pdf_for_images, images=not args.no_images,
+                                 pronounce=False if args.no_pronounce else _load_terms(args.pronounce)),
+                         encoding="utf-8")
             written.append(f)
         if "epub" in formats:
             from .epub import to_epub

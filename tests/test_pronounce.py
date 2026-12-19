@@ -133,3 +133,18 @@ def test_engine_errors_are_plain(monkeypatch, clean_choice, tmp_path):
     audio.CHOICE.update(engine="command")
     with pytest.raises(RuntimeError, match="PAPERALOUD_TTS_CMD"):
         audio.engine()
+
+
+def test_reader_page_speaks_the_rewritten_text(sample_pdf):
+    """The page shows the text as written and hands the browser's voice the spoken form."""
+    from paperaloud import load
+    from paperaloud.player import build_blocks
+    from paperaloud.render import RenderOptions
+    paper = load(sample_pdf)
+    paper.sections[0].paragraphs.insert(0, "The uORF in each mRNA was mapped by RNA-seq.")
+    pairs = [p for b in build_blocks(paper, RenderOptions(), None, images=False) for p in b["s"]]
+    shown, said = next(p for p in pairs if "uORF" in p[0])
+    assert "uORF" in shown and "mRNA" in shown
+    assert said == "The upstream ORF in each messenger RNA was mapped by RNA seek."
+    pairs = [p for b in build_blocks(paper, RenderOptions(), None, images=False, pronounce=False) for p in b["s"]]
+    assert next(p for p in pairs if "uORF" in p[0])[1].startswith("The uORF in each mRNA")

@@ -67,7 +67,11 @@ def figure_jpeg(pdf_path: str, fig, dpi: int = 100, max_px: int = 1100) -> str |
 
 
 def build_blocks(paper: Paper, opts: RenderOptions, pdf_path: str | None = None,
-                 images: bool = True) -> list[dict]:
+                 images: bool = True, pronounce: dict | None | bool = None) -> list[dict]:
+    """``pronounce``: the reader's own term list (a dict), None for the built-in list only,
+    or False to hand the browser's voice the text as written."""
+    from .pronounce import spoken
+    say = (lambda t: t) if pronounce is False else (lambda t: spoken(t, pronounce or {}))
     display_opts = RenderOptions(**{**opts.__dict__, "speech": False})
     sc: Script = build_script(paper, display_opts)
     figs = {f.label: f for f in paper.figures}
@@ -78,7 +82,7 @@ def build_blocks(paper: Paper, opts: RenderOptions, pdf_path: str | None = None,
         if b.kind == "figure":
             label, _, text = b.text.partition(". ")
         parts = sentences(text) if b.kind in ("text", "figure", "note") else [text]
-        item = {"k": b.kind, "s": [[p, tidy(speechify(p))] for p in parts if p.strip()]}
+        item = {"k": b.kind, "s": [[p, say(tidy(speechify(p)))] for p in parts if p.strip()]}
         if label:
             item["label"] = label
         if b.kind == "figure" and images and pdf_path and label in figs:
@@ -91,9 +95,9 @@ def build_blocks(paper: Paper, opts: RenderOptions, pdf_path: str | None = None,
 
 
 def to_html(paper: Paper, opts: RenderOptions | None = None, pdf_path: str | None = None,
-            images: bool = True) -> str:
+            images: bool = True, pronounce: dict | None | bool = None) -> str:
     opts = opts or RenderOptions()
-    blocks = build_blocks(paper, opts, pdf_path, images)
+    blocks = build_blocks(paper, opts, pdf_path, images, pronounce)
     data = json.dumps({"title": paper.title, "doi": paper.doi, "note": opts.note_label,
                        "blocks": blocks}, ensure_ascii=False).replace("</", "<\\/")
     return _PAGE.replace("__TITLE__", html.escape(paper.title or "Paper")).replace("__DATA__", data)

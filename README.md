@@ -148,6 +148,8 @@ DaPars = dap-ars
 UTR =                # nothing after the = sign: leave this term exactly as written
 ```
 
+The reader page (`.html`) uses the same rewriting for what your browser's voice says, while showing the text as written.
+
 To find out what a paper needs, run `paperaloud paper.pdf --hard-words`. It lists the terms no layer covers (tool names, unusual gene symbols) and writes `paper.pronounce.txt` with them, ready to fill in. `--spoken-text` writes exactly what the voice will be given, so you can check it by eye or paste it into another read-aloud app.
 
 **Choose a voice.**
