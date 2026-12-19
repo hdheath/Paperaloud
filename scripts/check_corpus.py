@@ -57,6 +57,14 @@ def check(path: Path, outdir: Path | None):
         n = len(re.findall(pat, text))
         if n > max(3, words / 1500):
             issues.append(f"{name} x{n}")
+    # Text filed under a false "References" heading (a table column, a figure label) is silent:
+    # nothing else looks wrong. Main text after the reference list gives it away. (Two lists
+    # alone do not: Nature papers have a second one after the Methods.)
+    refs = [i for i, k in enumerate(kinds) if k == "references"]
+    after = sum(len(x.all_text().split()) for x in p.sections[refs[0] + 1:]
+                if x.kind in ("introduction", "results", "discussion", "conclusion", "other")) if refs else 0
+    if after > 600:
+        issues.append(f"reference list in an odd place ({len(refs)} found, {after} words of main text after the first)")
     tiny = sum(1 for s in p.sections for x in s.walk() if len(x.title.split()) <= 2
                and x.kind == "other" and len(x.all_text().split()) < 60)
     if tiny > 2:
