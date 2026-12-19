@@ -1991,6 +1991,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
 
     def polish(sec):
         t = _mend_breaks(_fix_ligatures(_fix_primes(sec.title)).strip(), vocab)
+        t = re.sub(r"\b([35]) ?[’'] ?(?=UTR|untranslated|end\b|splice|ss\b)", r"\1′ ", t)
         if re.match(r"[a-z]{3,}\b", t) and not re.match(r"[a-z]+[A-Z0-9]", t.split()[0]):
             t = t[0].upper() + t[1:]            # "acknowledgements" set in small caps
         sec.title = t

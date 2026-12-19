@@ -45,6 +45,8 @@ def classify_heading(title: str) -> str:
     if re.fullmatch(r"\W*(?:\d+\.?\s+)?(?:perspectives?|outlook|future (?:directions|perspectives|work)|"
                     r"closing remarks|final remarks)\W*", t):
         return "conclusion"
+    if re.match(r"\W*(?:study )?limitations\b", t):
+        return "discussion"
     if re.fullmatch(r"\W*(?:highlights|key points|research in context|significance|etoc blurb|"
                     r"in this issue|at a glance)\W*", t):
         return "digest"
