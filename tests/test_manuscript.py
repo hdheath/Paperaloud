@@ -312,3 +312,24 @@ def test_table_does_not_swallow_what_follows(tmp_path):
     assert "which must not be lost" in body and "2.0" not in body        # prose kept, cells dropped
     refs = [s for s in p.sections if s.kind == "references"]
     assert refs and "Another made-up paper" in refs[0].all_text()
+
+
+def test_audio_chapters(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    import sys
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("needs ffmpeg")
+    from paperaloud.audio import narrate
+    fake = tmp_path / "fake_tts.py"
+    fake.write_text("import sys, wave\n"
+                    "w = wave.open(sys.argv[1], 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)\n"
+                    "w.writeframes(b'\\x00\\x00' * 4000); w.close()\n")
+    monkeypatch.setenv("PAPERALOUD_TTS_CMD", f"{sys.executable} {fake} {{out}}")
+    text = "A made-up title.\n\nBy nobody.\n\nSection: Introduction.\n\nSome words.\n\nSection: Results.\n\nMore words.\n"
+    out = narrate(text, tmp_path / "paper.listen", log=lambda m: None)
+    assert out.suffix == ".m4a"
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-of", "csv=p=0", str(out)],
+                           capture_output=True, text=True).stdout
+    names = [line.rsplit(",", 1)[-1] for line in probe.strip().splitlines()]
+    assert names == ["Start", "Introduction", "Results"]

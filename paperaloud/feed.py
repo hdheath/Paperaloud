@@ -23,6 +23,9 @@ def _meta(audio: Path) -> dict:
     stem = re.sub(r"\.(?:listen|podcast)$", "", audio.stem)
     kind = "Discussion" if audio.stem.endswith(".podcast") else "Full text"
     info = {"title": stem.replace("_", " "), "summary": "", "kind": kind}
+    if stem == "digest":
+        info = {"title": "Paper briefing", "summary": "Titles and abstracts of the papers in this folder.",
+                "kind": "Briefing"}
     j = audio.with_name(stem + ".json")
     if j.exists():
         try:
@@ -32,7 +35,7 @@ def _meta(audio: Path) -> dict:
             where = " ".join(str(x) for x in (d.get("journal"), d.get("year")) if x)
             lead = ", ".join(x for x in (f"{who} et al." if who and len(d.get("authors") or []) > 1 else who,
                                          where) if x)
-            info["summary"] = (lead + ". " if lead else "") + (d.get("abstract") or "")
+            info["summary"] = (lead.rstrip(".") + ". " if lead else "") + (d.get("abstract") or "")
         except (ValueError, OSError):
             pass
     return info

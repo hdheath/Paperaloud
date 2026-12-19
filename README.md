@@ -90,7 +90,7 @@ The main options:
 | `--no-speech` | Keep symbols as written (3′, ±, µM) |
 | `--level expert\|grad\|general` | Who Claude's explanations are written for |
 | `--model` | Claude model (default `claude-sonnet-5-5`, or `$PAPERALOUD_MODEL`) |
-| `--audio`, `--voice`, `--voices`, `--rate` | Make `.m4a` audio with macOS `say` (or espeak-ng on Linux) |
+| `--audio`, `--voice`, `--voices`, `--rate` | Make `.m4a` audio with macOS `say` (or espeak-ng on Linux). If `ffmpeg` is installed, each section becomes a chapter mark you can skip between. |
 | `--library FOLDER`, `--find` | Where to search when you give words instead of a file (default `~/Zotero/storage`, or `$PAPERALOUD_LIBRARY`). Only file names are read. |
 | `--digest` | Also write `digest.listen.txt` and `digest.md` covering all the papers given |
 | `--feed URL` | Write `feed.xml` for the audio in the output folder. The folder has to be reachable at URL for a podcast app to use it. |

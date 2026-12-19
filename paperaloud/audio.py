@@ -100,8 +100,35 @@ def _join_wavs(parts: list[Path], out: Path, gap_s: float = 0.35) -> None:
                 dst.writeframes(silence)
 
 
-def _to_m4a(wav: Path) -> Path:
+def _wav_seconds(p: Path) -> float:
+    with wave.open(str(p), "rb") as w:
+        return w.getnframes() / float(w.getframerate() or 1)
+
+
+def _to_m4a(wav: Path, chapters: list[tuple[float, str]] | None = None, title: str = "") -> Path:
+    """Convert to .m4a. With ffmpeg and a chapter list, the file gets chapter marks
+    (one per section) that podcast and audiobook apps can jump between."""
     m4a = wav.with_suffix(".m4a")
+    if chapters and len(chapters) > 1 and shutil.which("ffmpeg"):
+        total = _wav_seconds(wav)
+        esc = lambda t: re.sub(r"([=;#\\\n])", r"\\\1", t)
+        meta = [";FFMETADATA1"] + ([f"title={esc(title)}"] if title else [])
+        for i, (start, name) in enumerate(chapters):
+            end = chapters[i + 1][0] if i + 1 < len(chapters) else total
+            meta += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={int(start * 1000)}",
+                     f"END={int(max(end, start + 0.001) * 1000)}", f"title={esc(name)}"]
+        mf = wav.with_suffix(".ffmeta")
+        mf.write_text("\n".join(meta) + "\n", encoding="utf-8")
+        try:
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-i", str(mf),
+                            "-map_metadata", "1", "-map_chapters", "1", "-c:a", "aac", "-b:a", "64k",
+                            str(m4a)], check=True)
+            wav.unlink()
+            return m4a
+        except subprocess.CalledProcessError:
+            pass                      # fall back to a plain conversion below
+        finally:
+            mf.unlink(missing_ok=True)
     if shutil.which("afconvert"):
         subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", str(wav), str(m4a)], check=True)
     elif shutil.which("ffmpeg"):
@@ -115,19 +142,36 @@ def _to_m4a(wav: Path) -> Path:
 
 def narrate(text: str, out_base: Path, voice: str | None = None, rate: int | None = None,
             log=print) -> Path:
-    """Read plain text aloud into one audio file. Returns the file written."""
-    chunks = _chunks(text)
+    """Read plain text aloud into one audio file. Returns the file written.
+
+    The text is cut at its "Section: ..." lines so that each section can become a
+    chapter mark in the audio file (when ffmpeg is installed).
+    """
+    parts = re.split(r"(?m)^(?=Section: )", text)
+    first_line = text.strip().split("\n", 1)[0].strip().rstrip(".")
+    chunks: list[tuple[str, str | None]] = []        # (text, chapter name starting here)
+    for k, part in enumerate(parts):
+        if not part.strip():
+            continue
+        m = re.match(r"Section: (.+?)\.?\s*$", part.strip().split("\n", 1)[0])
+        name = m.group(1) if m else ("Start" if k == 0 else None)
+        for j, c in enumerate(_chunks(part)):
+            chunks.append((c, name if j == 0 else None))
+    gap = 0.35
     with tempfile.TemporaryDirectory() as td:
-        wavs = []
-        for i, c in enumerate(chunks):
+        wavs, marks, clock = [], [], 0.0
+        for i, (c, name) in enumerate(chunks):
             w = Path(td) / f"{i:04d}.wav"
             _speak_to_wav(c, voice, w, rate)
+            if name:
+                marks.append((clock, name))
+            clock += _wav_seconds(w) + gap
             wavs.append(w)
             if i % 10 == 0:
                 log(f"  audio: {i + 1}/{len(chunks)}")
         out = out_base.parent / (out_base.name + ".wav")
-        _join_wavs(wavs, out)
-    return _to_m4a(out)
+        _join_wavs(wavs, out, gap_s=gap)
+    return _to_m4a(out, marks, title=first_line)
 
 
 def voice_dialogue(turns: list[tuple[str, str]], out_base: Path, voices: tuple | None = None,
