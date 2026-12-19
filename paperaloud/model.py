@@ -115,7 +115,7 @@ class Paper:
     abstract: str = ""
     sections: list[Section] = field(default_factory=list)
     figures: list[Figure] = field(default_factory=list)
-    source_format: str = ""     # "jats", "pdf" or "docx"
+    source_format: str = ""     # "jats", "pdf", "docx" or "html"
     overview: Optional[str] = None      # filled in by the Claude layer
     warnings: list[str] = field(default_factory=list)
 

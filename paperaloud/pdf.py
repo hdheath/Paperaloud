@@ -1008,6 +1008,7 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
     x0, x1 = start.x0, start.x1
     last = start
     jumped = False
+    continued = False
     # Author manuscripts often set the legend title in one size and the legend
     # itself, starting "(A) ...", in another directly underneath.
     title_end = start
@@ -1068,6 +1069,25 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
                 best = ((2, first.top, first.x0), first)
                 jumped = True
                 x0, x1 = first.x0, first.x1
+        if best is None and not continued:
+            # Cell Press: "(legend continued on next page)", with the rest set as a block of
+            # small print on the following page, starting at the next panel letter.
+            marker = last if "continued on next page" in last.text.lower() else next(
+                (l for l in by_page.get(last.page, []) if id(l) not in consumed
+                 and "continued on next page" in l.text.lower() and -2 <= l.top - last.bottom < 40), None)
+            if marker is not None:
+                consumed.add(id(marker))
+                if marker in got:
+                    got.remove(marker)
+                    last = got[-1] if got else start
+                rest = [l for l in by_page.get(marker.page + 1, []) if id(l) not in consumed
+                        and abs(l.size - csize) <= 1.0 and l.size < body - 0.3
+                        and re.match(r"\(?[A-Z](?:\s?[\u2013-]\s?[A-Z])?\)", l.text.strip())]
+                if rest:
+                    first = min(rest, key=lambda l: (l.top, l.x0))
+                    best = (None, first)
+                    continued = True
+                    x0, x1 = first.x0, first.x1
         if best is None and last.bottom > 0.8 * heights[last.page] and (
                 small or not re.search(r"[.!?)\]]$", last.text.strip())):
             # The legend may run on at the top of the next page.
