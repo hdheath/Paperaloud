@@ -69,6 +69,9 @@ paperaloud paper.pdf --claude --layers figures            # only the figure walk
 # Podcast script plus audio made with your Mac's built-in voices
 paperaloud paper.pdf --podcast --audio --voices Samantha,Daniel
 
+# A reading list for your phone: reader pages, EPUBs and one shelf page that links them all
+paperaloud "ritter 2024" "yang 2020" "spies 2013" -o ~/listen/ -f html,epub --index
+
 # A briefing across several papers: each title, source and abstract in one file
 paperaloud "ritter 2024" "niederer 2022" "lyons 2026" -o ~/listen/ --digest
 
@@ -92,6 +95,8 @@ The main options:
 | `--model` | Claude model (default `claude-sonnet-5-5`, or `$PAPERALOUD_MODEL`) |
 | `--audio`, `--voice`, `--voices`, `--rate` | Make `.m4a` audio with macOS `say` (or espeak-ng on Linux). If `ffmpeg` is installed, each section becomes a chapter mark you can skip between. |
 | `--library FOLDER`, `--find` | Where to search when you give words instead of a file (default `~/Zotero/storage`, or `$PAPERALOUD_LIBRARY`). Only file names are read. |
+| `--index` | Also write `index.html` in the output folder: a shelf page linking every reader page there, with authors, journal and length |
+| `--skip-bracketed` | Leave out `[bracketed notes]` (placeholders and to-dos in your own draft) |
 | `--digest` | Also write `digest.listen.txt` and `digest.md` covering all the papers given |
 | `--feed URL` | Write `feed.xml` for the audio in the output folder. The folder has to be reachable at URL for a podcast app to use it. |
 
@@ -159,6 +164,7 @@ Across 45 papers also held by PubMed Central the median was 92% of the reference
 
 - The EPUB is built to the EPUB 3 layout and its files are checked for well-formed XML, but it has not been run through `epubcheck` or opened in a reader app yet.
 - **Not yet run for real:** `--claude`, `--podcast`, `--online` and fetching by ID have only been tested against stand-ins (no API key or outside network was available where this was built). `--audio` has only been tested with a fake voice command, and `--feed` has not been tried in a podcast app.
+- Journal and year come from the DOI, the PDF's metadata and the first page. The year can be off by one (the "published online" or acceptance year), and less common journals are left blank.
 - Author lists come from the line under the title. They can be incomplete when the list wraps or is set in an unusual way; `--online` gives the full list.
 - The reader page uses your browser's voices. On an iPhone, speech stops when the screen locks. For locked-screen listening, use `--audio` files or a read-aloud app with the `.listen.txt`.
 - Scanned PDFs with no text layer need OCR first (`ocrmypdf in.pdf out.pdf`).
