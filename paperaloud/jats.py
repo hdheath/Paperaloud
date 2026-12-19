@@ -62,6 +62,12 @@ def _parse_fig(fig) -> Figure:
     label = _text(_find(fig, "./label")) or "Figure"
     label = label.rstrip(".:| ")
     label = re.sub(r"^Fig(?:ure)?\.?\s*", "Figure ", label, flags=re.I)
+    m = re.match(r"(?:Supplement(?:ary|al)|Supp\.?|Appendix)\s+Fig(?:ure)?\.?\s*S?(\d+\w?)$", label, re.I)
+    if m:
+        label = "Figure S" + m.group(1)            # "Supplementary Figure 3" is not Figure 3
+    label = re.sub(r"^Extended Data Fig(?:ure)?\.?\s*", "Extended Data Figure ", label, flags=re.I)
+    label = re.sub(r"^Figure (\S+?)\s*[\u2014\u2013-]\s*figure supplement\s+(\d+)$",
+                   r"Figure \1 supplement \2", label, flags=re.I)
     cap = _find(fig, "./caption")
     title = _text(_find(cap, "./title")) if cap is not None else ""
     paras = [_text(p) for p in cap.xpath("./p")] if cap is not None else []
@@ -69,9 +75,20 @@ def _parse_fig(fig) -> Figure:
     return Figure(label=label, caption=caption, title=title)
 
 
+_SEC_TYPES = {"intro": "introduction", "introduction": "introduction", "results": "results",
+              "discussion": "discussion", "conclusions": "conclusion", "conclusion": "conclusion",
+              "methods": "methods", "materials|methods": "methods", "materials-methods": "methods",
+              "materials and methods": "methods", "supplementary-material": "supplementary",
+              "data-availability": "acknowledgments", "coi-statement": "acknowledgments"}
+
+
 def _parse_sec(sec, figures: list[Figure]) -> Section:
-    title = _text(_find(sec, "./title")) or "Untitled section"
-    s = Section(title=title, kind=classify_heading(title))
+    title = _text(_find(sec, "./title"))
+    kind = classify_heading(title) if title else "other"
+    if kind == "other":                       # the markup may say what the title does not
+        kind = _SEC_TYPES.get((sec.get("sec-type") or "").lower(), "other")
+    s = Section(title=title or {"introduction": "Introduction", "methods": "Methods"}.get(kind, "Main text"),
+                kind=kind)
     for child in sec:
         tag = _local(child.tag)
         if tag == "p":
@@ -94,6 +111,18 @@ def _parse_sec(sec, figures: list[Figure]) -> Section:
         elif tag == "list":
             items = [_text(li) for li in child.xpath("./list-item")]
             s.paragraphs.extend(i for i in items if i)
+        elif tag in ("boxed-text", "disp-quote", "statement"):
+            # A box or quoted passage: read its text in place, under its own title if it has one.
+            for fig in child.xpath(".//fig"):
+                figures.append(_parse_fig(fig))
+            box_title = _text(_find(child, "./caption/title")) or _text(_find(child, "./label"))
+            texts = [_text(p) for p in child.xpath(".//p[not(ancestor::fig) and not(ancestor::table-wrap)]")]
+            texts = [t for t in texts if t]
+            if texts:
+                if box_title and tag == "boxed-text":
+                    s.subsections.append(Section(title=box_title, kind=s.kind, paragraphs=texts))
+                else:
+                    s.paragraphs.extend(texts)
     return s
 
 
@@ -143,6 +172,19 @@ def parse_jats(source) -> Paper:
                 paper.abstract = " ".join(_text(p) for p in ab.xpath("./p"))
     journal = _find(art, "./front/journal-meta//journal-title")
     paper.journal = _text(journal)
+    # A plain-language summary (eLife digest, PLOS author summary) is worth hearing first.
+    digest = None
+    if meta is not None:
+        for ab in meta.xpath("./abstract[@abstract-type]"):
+            kind = (ab.get("abstract-type") or "").lower()
+            if kind in ("executive-summary", "summary", "author-summary", "plain-language-summary", "teaser",
+                        "key-points", "editor"):
+                texts = [t for t in (_text(p) for p in ab.xpath(".//p")) if t]
+                if texts and " ".join(texts) != paper.abstract:
+                    title = _text(_find(ab, "./title")) or {"teaser": "In brief", "key-points": "Key points"}.get(
+                        kind, "Summary for a general reader")
+                    digest = Section(title=title, kind="digest", paragraphs=texts)
+                    break
 
     body = _find(art, "./body")
     figures: list[Figure] = []
@@ -162,7 +204,12 @@ def parse_jats(source) -> Paper:
                 for fig in ([child] if tag == "fig" else child.xpath(".//fig")):
                     figures.append(_parse_fig(fig))
         if loose:
-            paper.sections.insert(0, Section(title="Main text", kind="other", paragraphs=loose))
+            lead = not paper.sections or paper.sections[0].kind not in ("introduction",)
+            paper.sections.insert(0, Section(title="Introduction" if lead and paper.sections else "Main text",
+                                             kind="introduction" if lead and paper.sections else "other",
+                                             paragraphs=loose))
+    if digest is not None:
+        paper.sections.insert(0, digest)
     # Some publishers put figures in <floats-group>.
     for fig in art.xpath("./floats-group//fig"):
         figures.append(_parse_fig(fig))
