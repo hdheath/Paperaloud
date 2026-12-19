@@ -88,6 +88,7 @@ The main options:
 | `--no-images` | Leave figure images out of the reader page |
 | `--figures inline\|end\|none` | Where figure descriptions go. Default: right after the paragraph that first mentions them. |
 | `--include-methods` | Read Methods too (skipped by default) |
+| `--no-boxes` | Leave out boxes, the titled asides in review articles (read after the main text by default) |
 | `--supplementary-figures` | Also read legends of supplementary and Extended Data figures found in the PDF (skipped by default) |
 | `--skip references,acknowledgments,…` | Section types to leave out |
 | `--no-speech` | Keep symbols as written (3′, ±, µM) |

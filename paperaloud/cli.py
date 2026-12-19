@@ -60,6 +60,8 @@ def main(argv=None) -> int:
                     help="leave out [bracketed notes], e.g. placeholders and to-dos in your own draft")
     ap.add_argument("--supplementary-figures", action="store_true",
                     help="also read the legends of supplementary figures (Figure S1 ...) found in the PDF")
+    ap.add_argument("--no-boxes", action="store_true",
+                    help="leave out boxes (the titled asides in review articles)")
     ap.add_argument("--skip", default=",".join(DEFAULT_SKIP),
                     help=f"section kinds to leave out (default: {','.join(DEFAULT_SKIP)})")
     ap.add_argument("--online", action="store_true",
@@ -118,6 +120,8 @@ def main(argv=None) -> int:
         if not args.outdir:
             print("error: --feed needs -o FOLDER (the folder you will put online)", file=sys.stderr)
             return 2
+    if args.no_boxes:
+        args.skip += ",box"
     opts = RenderOptions(skip=tuple(x.strip() for x in args.skip.split(",") if x.strip()),
                          include_methods=args.include_methods, figures=args.figures,
                          supplementary_figures=args.supplementary_figures,
