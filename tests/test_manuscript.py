@@ -333,3 +333,12 @@ def test_audio_chapters(tmp_path, monkeypatch):
                            capture_output=True, text=True).stdout
     names = [line.rsplit(",", 1)[-1] for line in probe.strip().splitlines()]
     assert names == ["Start", "Introduction", "Results"]
+
+
+def test_shelf_page(manuscript, sample_pdf, tmp_path):
+    from paperaloud.cli import main
+    (tmp_path / "notes.html").write_text("<html><title>not a reader</title></html>")
+    assert main([manuscript, str(sample_pdf), "-o", str(tmp_path), "-f", "epub", "--index"]) == 0
+    page = (tmp_path / "index.html").read_text()
+    assert page.count('class="card"') == 2 and "not a reader" not in page
+    assert "QUIETSEQ" in page and "Ada Example et al." in page and ">EPUB</a>" in page

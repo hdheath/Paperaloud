@@ -104,6 +104,7 @@ _PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="generator" content="paperaloud reader">
 <title>__TITLE__</title>
 <style>
 :root{--bg:#faf8f5;--fg:#1d1b19;--muted:#6b655e;--line:#e3ded6;--accent:#b4521a;--hl:#ffe9a8;--note:#eef3f0;--noteline:#3f7a63;--bar:#fffdfa}

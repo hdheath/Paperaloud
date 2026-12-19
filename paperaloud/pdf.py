@@ -1350,6 +1350,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         return paper
 
     # Publisher cover sheets ("Downloaded from ...", "Email alerting service") come first.
+    cover_text = ""
     if per_page:
         p0 = " ".join(w["text"] for w in per_page[0]).lower()
         markers = sum(m in p0 for m in ("downloaded from", "email alerting", "this article cites",
@@ -1357,6 +1358,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                                          "subscribe to", "creative commons license", "references"))
         if markers >= 3 and len(per_page) > 2:
             all_words = [w for ws in per_page[1:] for w in ws]
+            cover_text = " ".join(w["text"] for w in per_page[0])      # still holds the DOI and journal
             per_page[0] = []
             paper.warnings.append("Skipped a publisher cover page.")
 
@@ -1500,9 +1502,11 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         fold = lambda t: unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower()
         if not first or any(fold(first) in fold(n) for n in printed[:3]):
             paper.authors = printed
-    early = " ".join(w["text"] for ws in per_page[:2] for w in ws)
+    early = cover_text + " " + " ".join(w["text"] for ws in per_page[:2] for w in ws)
     paper.doi = find_doi(meta, early)
-    paper.journal, paper.year = journal_and_year(meta, " ".join(w["text"] for w in (per_page[first_page] if per_page else [])))
+    paper.journal, paper.year = journal_and_year(
+        dict(meta, doi=paper.doi) if paper.doi else meta,
+        cover_text + " " + " ".join(w["text"] for w in (per_page[first_page] if per_page else [])))
     title_tops = {(l.page, round(l.top)) for l in title_lines}
 
     # Style runs: consecutive lines in the same font and size with normal spacing.

@@ -99,12 +99,20 @@ def main(argv=None) -> int:
     ap.add_argument("--digest", action="store_true",
                     help="also write digest.listen.txt and digest.md: a briefing with every input "
                          "paper's title, source and abstract (plus Claude's overview with --claude)")
+    ap.add_argument("--index", action="store_true",
+                    help="also write index.html in the output folder: a shelf page linking every "
+                         "reader page there (one bookmark for the whole reading list)")
     ap.add_argument("--find", action="store_true",
                     help="only list the library PDFs that match the words given, then exit")
     ap.add_argument("--version", action="version", version=f"paperaloud {__version__}")
     args = ap.parse_args(argv)
 
     formats = {f.strip() for f in args.format.split(",") if f.strip()}
+    if args.index:
+        formats.update({"html", "json"})
+        if not args.outdir:
+            print("error: --index needs -o FOLDER", file=sys.stderr)
+            return 2
     if args.feed:
         formats.add("json")             # the feed takes titles and summaries from it
         if not args.outdir:
@@ -254,6 +262,11 @@ def main(argv=None) -> int:
         if args.audio:
             from .audio import narrate
             print(f"wrote {narrate(text, folder / 'digest', voice=args.voice, rate=args.rate)}", file=sys.stderr)
+    if args.index:
+        from .index import write_index
+        f = write_index(args.outdir)
+        if f:
+            print(f"wrote {f}", file=sys.stderr)
     if args.feed:
         from .feed import write_feed
         f = write_feed(args.outdir, args.feed, args.feed_title)
