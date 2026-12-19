@@ -608,6 +608,20 @@ def _sideways_chars(page):
     return out, direction
 
 
+def _panels(page) -> list[tuple]:
+    """Large tinted or outlined rectangles: the background of a box in a review article."""
+    W, H = float(page.width), float(page.height)
+    out = []
+    try:
+        for o in page.rects + page.curves:
+            w, h = o["x1"] - o["x0"], o["bottom"] - o["top"]
+            if w > 100 and h > 60 and w * h < 0.9 * W * H:
+                out.append((float(o["x0"]), float(o["top"]), float(o["x1"]), float(o["bottom"])))
+    except Exception:
+        return []
+    return out[:40]
+
+
 def _figure_regions(page) -> list[tuple]:
     """Find areas of a page that are drawings (vector figures or images).
 
@@ -1322,11 +1336,12 @@ def _read_pages(path: str, indices: list[int], x_tol: float = X_TOL, fix_spaces:
     with pdfplumber.open(path) as pdf:
         for i in indices:
             page = pdf.pages[i]
-            rec = {"index": i, "rotated": False, "regions": [], "words": [],
+            rec = {"index": i, "rotated": False, "regions": [], "words": [], "panels": [],
                    "width": float(page.width), "height": float(page.height)}
             try:
                 page = page.dedupe_chars(tolerance=1)
                 regions = _figure_regions(page)
+                rec["panels"] = _panels(page)
                 page = _drop_false_spaces(page)
                 turned = _sideways_chars(page)
                 if turned:
@@ -1398,6 +1413,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     paper = Paper(source_format="pdf")
     all_words, per_page, widths, heights = [], [], {}, {}
     page_regions: dict[int, list] = {}
+    page_panels: dict[int, list] = {}
     rotated_pages: set[int] = set()
     cap_page: dict[str, int] = {}
     with pdfplumber.open(path) as pdf:
@@ -1410,6 +1426,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         if rec["rotated"]:
             rotated_pages.add(i)
         page_regions[i] = rec["regions"]
+        page_panels[i] = [] if rec["rotated"] else rec.get("panels", [])
         per_page.append(rec["words"])
         all_words.extend(rec["words"])
         widths[i], heights[i] = rec["width"], rec["height"]
@@ -1773,6 +1790,39 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             under = min((x for x in by_page.get(l.page, []) if x is not l and id(x) not in consumed
                          and 0 <= x.top - l.bottom < 2.5 * l.height and x.x0 < l.x1 and x.x1 > l.x0
                          and len(x.words) >= 3), key=lambda x: (x.top, x.x0), default=None)
+        panel = None
+        if bm and len(l.words) <= 25 and not in_table:
+            # The surest sign of a box is its tinted or outlined background, with the title at the top.
+            fits = [r for r in page_panels.get(l.page, []) if r[0] - 4 <= l.x0 and l.x1 <= r[2] + 4
+                    and r[1] - 4 <= l.top <= r[1] + 45]
+            panel = min(fits, key=lambda r: (r[2] - r[0]) * (r[3] - r[1])) if fits else None
+        if panel is not None:
+            inside = [x for x in lines[idx + 1:] if x.page == l.page and id(x) not in consumed
+                      and panel[0] - 2 <= (x.x0 + x.x1) / 2 <= panel[2] + 2
+                      and panel[1] - 2 <= (x.top + x.bottom) / 2 <= panel[3] + 2]
+            figgy = sum(1 for x in inside if x.fig > 0.5)
+            if figgy > 0.6 * len(inside):
+                panel = None            # the outline was taken for a drawing; go by type size instead
+        if panel is not None:
+            if sum(len(x.words) for x in inside) >= 25:
+                title_lines = [l]
+                while inside and inside[0].font == l.font and abs(inside[0].size - l.size) < 0.2 \
+                        and 0 <= inside[0].top - title_lines[-1].bottom < 0.8 * l.height and len(title_lines) < 3:
+                    title_lines.append(inside.pop(0))
+                keep = [x for x in inside if x.fig <= 0.5 and x.size >= min(main_body, l.size) - 2.2
+                        and not CAPTION_RE.match(x.text.strip())]
+                for x in title_lines + inside:
+                    consumed.add(id(x))
+                btitle = _join_lines([x.text.strip() for x in title_lines], vocab)
+                btitle = re.sub(r"^(?:Box|BOX)\s+(\d+)\s*[|.:]?\s*", r"Box \1. ", btitle).strip(" .")
+                btext = _join_lines(
+                    [x.text.strip() + ("." if x.bold and len(x.words) <= 9 and x.text.strip()[-1:].isalnum()
+                                       and k + 1 < len(keep) and not keep[k + 1].bold else "")
+                     for k, x in enumerate(keep)], vocab)
+                btext = btext[:1].upper() + btext[1:]
+                if len(btext.split()) >= 25:
+                    boxes.append(Section(title=btitle, kind="box", paragraphs=[btext]))
+                continue
         if bm and len(l.words) <= 25 and l.size < main_body + 0.5 and not in_table and \
                 under is not None and under.size < main_body - 0.3 and \
                 abs(under.size - l.size) <= 1.1 and (l.size < main_body - 0.1 or l.bold):
