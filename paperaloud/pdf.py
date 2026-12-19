@@ -2001,6 +2001,11 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 continue
             i += 1
 
+    for sec in paper.sections:
+        if sec.kind == "digest":         # the publisher's summary page: keep the points, not the credits
+            sec.paragraphs = [p for p in sec.paragraphs if not re.search(
+                r"Correspondence\b|Lead Contact|doi\.org/|^[A-Z][\w’'-]+ et al\., (?:19|20)\d\d, |"
+                r"\bGraphical Abstract\b|^Authors\b|\bSee also\b", p)]
     if paper.title:
         paper.title = _mend_breaks(_fix_ligatures(paper.title), vocab)
         paper.title = re.sub(r"\b([35]) ?[’'] ?(?=UTR|untranslated|end\b)", r"\1′ ", paper.title)
