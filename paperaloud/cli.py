@@ -45,7 +45,7 @@ def main(argv=None) -> int:
         description="Turn research papers (PDF or JATS XML) into clean, sectioned text for listening.")
     ap.add_argument("inputs", nargs="+", help="PDF or JATS XML files, or a PMCID / PMID / DOI to fetch")
     ap.add_argument("-o", "--outdir", default=None, help="output folder (default: next to each input)")
-    ap.add_argument("-f", "--format", default="txt,md,html",
+    ap.add_argument("-f", "--format", action="append", default=None,
                     help="comma list of txt, md, html, epub, json (default: txt,md,html). "
                          "html is a reader page that speaks the paper in your browser; "
                          "epub opens in e-book and read-aloud apps")
@@ -108,6 +108,7 @@ def main(argv=None) -> int:
                     help="only list the library PDFs that match the words given, then exit")
     ap.add_argument("--version", action="version", version=f"paperaloud {__version__}")
     args = ap.parse_args(argv)
+    args.format = ",".join(args.format) if args.format else "txt,md,html"   # -f txt -f epub works too
 
     formats = {f.strip() for f in args.format.split(",") if f.strip()}
     if args.index:
