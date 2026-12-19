@@ -416,3 +416,14 @@ def test_wide_table_over_two_columns(tmp_path):
     text = p.sections[0].all_text()
     assert "starts here and finishes on the right" in text
     assert "Not known" not in text and "Proposed function" not in text
+
+
+def test_coverage_script(manuscript):
+    import importlib.util
+    import pathlib
+    spec = importlib.util.spec_from_file_location(
+        "coverage_script", pathlib.Path(__file__).parent.parent / "scripts" / "coverage.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    pct, pages = mod.measure(manuscript[0] if isinstance(manuscript, tuple) else manuscript)
+    assert pct > 90 and pages

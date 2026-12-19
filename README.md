@@ -156,7 +156,7 @@ To check your own library:
 python scripts/check_corpus.py ~/Zotero/storage --out /tmp/listen
 ```
 
-It prints one line per paper and flags the ones worth a look (missing figure numbers, short legends, leftover citations).
+It prints one line per paper and flags the ones worth a look (missing figure numbers, short legends, leftover citations). `scripts/coverage.py paper.pdf` lists pages where printed text did not reach the parse, and `--show N` prints the missing lines; tables, boxes and affiliations are expected there, ordinary paragraphs are not.
 
 To measure one paper against a trusted copy of its text (for example PubMed Central's full text saved as a `.txt` file):
 

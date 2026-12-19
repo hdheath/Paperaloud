@@ -198,3 +198,21 @@ Comparing the PDF parse with the publisher's web page (one paper) and with PubMe
 | A page that is mostly a plot was taken for a table of contents and dropped | Su 2024 | about 240 words of Results recovered |
 
 After these fixes the median share of PubMed Central text found is still 92% (the median paper was not affected), but the worst cases moved up. `scripts/check_corpus.py` now flags main text that sits after the reference list, which would have caught the table fault.
+
+## Check for silently dropped text
+
+`scripts/coverage.py` asks a different question from the flags: of the prose-like lines printed in the PDF, how many turn up anywhere in the parse? It needs no second copy of the paper, so it ran on all three sets (107 papers; the 47 MB one was left out for time).
+
+Almost everything it reported missing was left out on purpose: tables, boxes, author lists, affiliations and licence notes. It also found two real faults, both on the first page of a Nature letter (Thoreen 2012), and both are fixed:
+
+- three bold lines in the middle of the abstract were taken as a heading, which cut the abstract short;
+- a 239-word paragraph was thrown out as "front matter" because it held one web address and the word "received".
+
+A first-page paragraph that is cut in two by the affiliations at the foot of the page is now put back together (Virtanen 2020 and eight other papers gained a sentence or two).
+
+Run it on your own paper when a parse looks short:
+
+```bash
+python scripts/coverage.py paper.pdf            # share of prose lines found, and pages with a lot missing
+python scripts/coverage.py paper.pdf --show 4   # the missing lines on page 4
+```
