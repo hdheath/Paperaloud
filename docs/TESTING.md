@@ -183,3 +183,16 @@ reference text leaves out.
 The comparison did find one real fault that no other check had caught: in a Nature Communications paper
 a table caption inside small-print Methods switched the parser into "table" mode and it never came back,
 losing about 1,400 words of Methods and the whole reference list. That paper went from 72% to 87%.
+
+## Later fixes found by comparing against other copies of the same paper
+
+Comparing the PDF parse with the publisher's web page (one paper) and with PubMed Central text (the 45 papers above) exposed four faults that the per-paper flags had not caught. All are fixed and have tests where a small invented PDF could reproduce them.
+
+| Fault | Example | Effect of the fix |
+|---|---|---|
+| Legend ends with "(legend continued on next page)" and the rest was dropped | Yang 2020, Plassmeyer 2025 | about 630 legend words recovered in Yang 2020 |
+| Legend carries on at the foot of the next page (Elsevier) | Zhang 2020 | about 320 legend words recovered |
+| Wide table over two text columns: a column headed "Reference" was taken as the reference list, hiding everything after it | Agarwal 2022, Monz 2025, Dasgupta 2024 | Agarwal 2022 went from 52% to 91% of the PubMed Central text; Monz 2025 from 4,674 to 8,363 words |
+| A page that is mostly a plot was taken for a table of contents and dropped | Su 2024 | about 240 words of Results recovered |
+
+After these fixes the median share of PubMed Central text found is still 92% (the median paper was not affected), but the worst cases moved up.
