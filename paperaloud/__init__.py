@@ -24,10 +24,13 @@ def load(source: str, online: bool = False, log=None) -> Paper:
             from .pdf import parse_pdf
             paper = parse_pdf(str(p))
             return _go_online(paper, log) if online else paper
+        if p.suffix.lower() == ".docx":
+            from .docx import parse_docx
+            return parse_docx(p)
         if p.suffix.lower() in (".xml", ".nxml", ".jats") or head.startswith(b"<"):
             from .jats import parse_jats
             return parse_jats(p)
-        raise ValueError(f"Unsupported file type: {source} (use a PDF or JATS XML)")
+        raise ValueError(f"Unsupported file type: {source} (use a PDF, a Word .docx or JATS XML)")
     from .fetch import classify_id, fetch_jats
     if classify_id(source):
         from .jats import parse_jats

@@ -61,6 +61,6 @@ def search(query: str, root: Path | str | None = None, limit: int = 12) -> list[
 
 def looks_like_query(source: str) -> bool:
     """True for input that is neither a path nor an identifier: plain words to search for."""
-    if os.sep in source or source.lower().endswith((".pdf", ".xml", ".nxml", ".jats")):
+    if os.sep in source or source.lower().endswith((".pdf", ".xml", ".nxml", ".jats", ".docx")):
         return False
     return bool(re.search(r"[A-Za-z]{2,}", source))

@@ -23,6 +23,7 @@ class RenderOptions:
     include_claude: bool = True    # include Claude's notes if present
     note_label: str = "Claude's note"
     supplementary_figures: bool = False   # read legends of Figure S1 etc. (off: main figures only)
+    skip_bracketed: bool = False           # leave out [bracketed notes] (placeholders in a draft)
 
 
 @dataclass
@@ -63,6 +64,9 @@ def build_script(paper: Paper, opts: RenderOptions | None = None) -> Script:
     numbered = looks_numbered(body_text)
 
     def clean(t: str) -> str:
+        if opts.skip_bracketed:
+            # Drafting notes such as "[TODO: add pilot data]"; "[12]" citations are handled elsewhere.
+            t = re.sub(r"\s?\[(?=[^\]]*[A-Za-z]{3})[^\[\]]{3,400}\]", "", t)
         return clean_for_listening(t, numbered=numbered, speech=opts.speech)
 
     sc = Script()

@@ -56,6 +56,8 @@ def main(argv=None) -> int:
     ap.add_argument("--figures", choices=["inline", "end", "none"], default="inline",
                     help="where figure descriptions go (default: inline, after first mention)")
     ap.add_argument("--include-methods", action="store_true", help="read the Methods section too")
+    ap.add_argument("--skip-bracketed", action="store_true",
+                    help="leave out [bracketed notes], e.g. placeholders and to-dos in your own draft")
     ap.add_argument("--supplementary-figures", action="store_true",
                     help="also read the legends of supplementary figures (Figure S1 ...) found in the PDF")
     ap.add_argument("--skip", default=",".join(DEFAULT_SKIP),
@@ -111,6 +113,7 @@ def main(argv=None) -> int:
     opts = RenderOptions(skip=tuple(x.strip() for x in args.skip.split(",") if x.strip()),
                          include_methods=args.include_methods, figures=args.figures,
                          supplementary_figures=args.supplementary_figures,
+                         skip_bracketed=args.skip_bracketed,
                          speech=not args.no_speech)
     client = None
     if args.podcast and not args.claude:

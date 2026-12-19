@@ -170,8 +170,8 @@ For 45 papers in these sets that are in PubMed Central, the parse was compared w
 (`scripts/compare_text.py`): the share of the reference's six-word sequences that also occur in the parse,
 with bare numbers left out so citation markers don't count.
 
-- Recall: median 90%; 39 of the 45 are above 80%.
-- Precision: median 88%.
+- Recall: median 92%; 39 of the 45 are above 80%.
+- Precision: median 89%.
 
 This is a strict measure, and most of the gap is not lost text. The longest missing stretches were
 tables, antibody and primer lists, equations, and descriptions of supplementary files (skipped on purpose

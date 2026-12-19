@@ -101,6 +101,12 @@ Claude's responses are cached in `~/.cache/paperaloud/`, so re-running a paper d
 
 **Labeled full text (JATS XML) beats PDF.** Open-access papers in PubMed Central, and bioRxiv preprints, are available as XML in which every section, figure legend, and citation is already labeled. Give paperaloud an ID (`PMC…`, `pmid:…`, a DOI), or add `--online` to a PDF run, and it uses that text when it can. Use the PDF alone when that's all there is.
 
+**Word files (.docx) work too**, which is handy for listening to your own draft. Headings, figure legends and body text come straight from the document's styles, tracked deletions are left out, and `--skip-bracketed` drops `[bracketed notes]` such as placeholders and to-dos.
+
+```bash
+paperaloud "Research Strategy draft.docx" -o ~/listen/ --skip-bracketed
+```
+
 ### How PDF parsing works
 
 A PDF only has characters at positions, so `paperaloud/pdf.py` rebuilds the structure in stages:
@@ -112,7 +118,7 @@ A PDF only has characters at positions, so `paperaloud/pdf.py` rebuilds the stru
 5. **Page furniture.** Running headers and footers, page numbers, manuscript line numbers, publisher cover sheets, tables of contents, licence lines and banner words ("REVIEWS", "OPEN") are dropped.
 6. **Type sizes.** The main text size is the largest size that is still very common, so long methods and reference sections in small print don't get mistaken for the body. Inside Methods, References and the sections after them, lines are judged against the small-print size instead.
 7. **Headings.** Found by known names (Abstract, Results, STAR Methods…), type size, bold or rarely used fonts, and text colour. Run-in headings ("**Cell culture.** HEK293 cells…") are split off, including ones that wrap onto two lines. In reviews, which have no standard headings, the largest repeated heading style marks the top-level sections.
-8. **Paragraphs.** Lines are joined with hyphenation repaired from the paper's own vocabulary, ligatures rejoined (`speci fi c` → `specific`), and drop capitals put back. Paragraphs cut by a page break, figure or box are stitched together.
+8. **Paragraphs.** Lines are joined with hyphenation repaired from the paper's own vocabulary, ligatures rejoined by the gaps on the page (`speci fi c` → `specific`, but `new fi ltered` → `new filtered`), and drop capitals put back. Paragraphs cut by a page break, figure or box are stitched together.
 9. **Details.** Title, abstract, DOI, journal and year come from the page and the PDF's metadata. For Word-style preprints the title is the first block on page 1 above the author list, and junk metadata authors ("Administrator") are ignored.
 
 Pages are read in parallel, so a figure-heavy paper takes a few seconds on a laptop.
@@ -147,7 +153,7 @@ To measure one paper against a trusted copy of its text (for example PubMed Cent
 python scripts/compare_text.py paper.pdf reference.txt --missing
 ```
 
-Across 45 papers also held by PubMed Central the median was 90% of the reference's six-word sequences recovered. Most of the rest was tables, equations and supplementary descriptions, which are skipped on purpose or are not in the PDF.
+Across 45 papers also held by PubMed Central the median was 92% of the reference's six-word sequences recovered. Most of the rest was tables, equations and supplementary descriptions, which are skipped on purpose or are not in the PDF.
 
 ## Limitations
 
@@ -156,7 +162,8 @@ Across 45 papers also held by PubMed Central the median was 90% of the reference
 - Author lists come from the line under the title. They can be incomplete when the list wraps or is set in an unusual way; `--online` gives the full list.
 - The reader page uses your browser's voices. On an iPhone, speech stops when the screen locks. For locked-screen listening, use `--audio` files or a read-aloud app with the `.listen.txt`.
 - Scanned PDFs with no text layer need OCR first (`ocrmypdf in.pdf out.pdf`).
-- Tables are skipped. Displayed equations come out of a PDF as scattered symbols; in the listening text, sentences that are mostly symbols are replaced by "Equation omitted." Light notation in ordinary sentences is kept, and some equation debris still gets through in math-heavy papers.
+- Tables are skipped. If a lot of sentence-like text is skipped as table content, a note says so.
+- Word input reads paragraphs only: text inside tables and text boxes is not read, and figure pictures are not extracted. Displayed equations come out of a PDF as scattered symbols; in the listening text, sentences that are mostly symbols are replaced by "Equation omitted." Light notation in ordinary sentences is kept, and some equation debris still gets through in math-heavy papers.
 - Labels inside multi-panel figures are occasionally taken for subsection headings.
 - Large PDFs with very detailed vector figures are slow: one 47 MB paper took over three minutes.
 - Papers with no headings at all (short letters, one-page notes) come out as a single "Introduction".
@@ -170,4 +177,4 @@ pip install -e ".[dev]"
 pytest                      # builds a synthetic two-column PDF and a JATS fixture
 ```
 
-Code layout: `model.py` (Paper/Section/Figure), `jats.py`, `pdf.py` and `layout.py` (PDF parsing), `meta.py` (DOI/journal/year), `clean.py` (citations and speech), `render.py` (txt/md/json/chapters), `player.py` (HTML reader), `claude.py` (explanation layers), `podcast.py`, `audio.py`, `fetch.py`, `cli.py`.
+Code layout: `model.py` (Paper/Section/Figure), `jats.py`, `docx.py`, `pdf.py` and `layout.py` (PDF parsing), `meta.py` (DOI/journal/year), `clean.py` (citations and speech), `render.py` (txt/md/json/chapters), `player.py` (HTML reader), `epub.py`, `digest.py`, `feed.py`, `library.py`, `claude.py` (explanation layers), `podcast.py`, `audio.py`, `fetch.py`, `cli.py`.
