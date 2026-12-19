@@ -95,6 +95,10 @@ The main options:
 | `--level expert\|grad\|general` | Who Claude's explanations are written for |
 | `--model` | Claude model (default `claude-sonnet-5-5`, or `$PAPERALOUD_MODEL`) |
 | `--audio`, `--voice`, `--voices`, `--rate` | Make `.m4a` audio with macOS `say` (or espeak-ng on Linux). If `ffmpeg` is installed, each section becomes a chapter mark you can skip between. |
+| `--engine say\|espeak\|piper\|kokoro\|command` | Which voice makes the audio (see "Voices and pronunciation") |
+| `--pronounce FILE`, `--no-pronounce` | Your own pronunciation list; or switch pronunciation rewriting off |
+| `--hard-words` | List the terms a voice will probably get wrong and write a list file to fill in |
+| `--spoken-text` | Also write `.spoken.txt`: exactly what the voice is given |
 | `--library FOLDER`, `--find` | Where to search when you give words instead of a file (default `~/Zotero/storage`, or `$PAPERALOUD_LIBRARY`). Only file names are read. |
 | `--index` | Also write `index.html` in the output folder: a shelf page linking every reader page there, with authors, journal and length |
 | `--skip-bracketed` | Leave out `[bracketed notes]` (placeholders and to-dos in your own draft) |
@@ -118,6 +122,50 @@ paperaloud "Research Strategy draft.docx" -o ~/listen/ --skip-bracketed
 ```bash
 paperaloud "saved article.html" -o ~/listen/
 ```
+
+### Voices and pronunciation
+
+A voice reads what it is given, and scientific text is full of things voices get wrong: "miRNA", "eIF4E", "RNA-seq", "AUG". Before any audio is made, paperaloud rewrites such terms into something every voice says properly. The `.listen.txt` you read is not changed.
+
+| Written | Given to the voice |
+|---|---|
+| `eIF4E mRNA has uORFs` | E-I-F-4-E messenger RNA has upstream ORFs |
+| `miR-21 and lncRNAs by RNA-seq` | meer 21 and long non-coding RNAs by RNA seek |
+| `AUG and CUG start codons` | A-U-G and C-U-G start codons |
+| `MKRN1 and RBM10` | M-K-R-N-1 and R-B-M-10 |
+| `a 220-nt reporter`, `150 kDa`, `Xrn1−/−` | a 220-nucleotide reporter, 150 kilodaltons, X-R-N-1 null |
+| a 40-letter primer sequence | a sequence of 40 nucleotides |
+
+Three layers do this: your own list, a built-in list of about 300 molecular biology and genomics terms (`paperaloud/pronounce.py`), and general rules (gene symbols with no vowel are spelled out, short motifs are spelled, long sequences are replaced by their length).
+
+**Make it say things your way.** Every lab says some things differently ("you-orf" or "upstream ORF"?). Put your choices in a list, one per line:
+
+```
+# ~/.paperaloud/pronounce.txt   (used for every paper; or pass a file with --pronounce)
+uORF = you-orf
+HNRNPA1 = H-N-R-N-P A-1
+DaPars = dap-ars
+UTR =                # nothing after the = sign: leave this term exactly as written
+```
+
+To find out what a paper needs, run `paperaloud paper.pdf --hard-words`. It lists the terms no layer covers (tool names, unusual gene symbols) and writes `paper.pronounce.txt` with them, ready to fill in. `--spoken-text` writes exactly what the voice will be given, so you can check it by eye or paste it into another read-aloud app.
+
+**Choose a voice.**
+
+| Engine | What it is | Setup |
+|---|---|---|
+| `say` (default on a Mac) | The Mac's own voices | For better quality, download an "Enhanced" or "Premium" voice in System Settings → Accessibility → Spoken Content → System Voice → Manage Voices, then `--voice "Ava (Premium)"` |
+| `kokoro` | Natural-sounding open model that runs on your computer | `pip install kokoro soundfile` and `brew install espeak-ng`; then `--engine kokoro --voice af_heart` |
+| `piper` | Fast, light local voices | `pip install piper-tts`, download a voice with `python3 -m piper.download_voices en_US-lessac-high`; then `--engine piper --voice en_US-lessac-high` |
+| `command` | Anything else, including cloud voices | `export PAPERALOUD_TTS_CMD='mytts --in {text} --out {out} --voice {voice}'` (must write a WAV file) |
+
+```bash
+paperaloud paper.pdf --audio --engine kokoro --voice af_heart --rate 180
+```
+
+Kokoro and Piper run entirely on your computer, so an unpublished draft never leaves it. A cloud voice through `command` sends the text to that company.
+
+**What has and has not been checked.** The pronunciation rewriting is tested as text. The Kokoro and Piper engines were written from their documentation and tested only against stand-ins, because neither could be installed where this was built, and nobody has yet listened to the result. Expect to adjust a few entries once you hear it.
 
 ### How PDF parsing works
 
@@ -171,7 +219,7 @@ Across 45 papers also held by PubMed Central the median was 92% of the reference
 ## Limitations
 
 - The EPUB is built to the EPUB 3 layout and its files are checked for well-formed XML, but it has not been run through `epubcheck` or opened in a reader app yet.
-- **Not yet run for real:** `--claude`, `--podcast`, `--online` and fetching by ID have only been tested against stand-ins (no API key or outside network was available where this was built). `--audio` has only been tested with a fake voice command, and `--feed` has not been tried in a podcast app.
+- **Not yet run for real:** `--claude`, `--podcast`, `--online` and fetching by ID have only been tested against stand-ins (no API key or outside network was available where this was built). `--audio` has only been tested with a fake voice command (the Kokoro and Piper engines only against stand-ins), and `--feed` has not been tried in a podcast app.
 - Journal and year come from the DOI, the PDF's metadata and the first page. The year can be off by one (the "published online" or acceptance year), and less common journals are left blank.
 - Author lists come from the line under the title. They can be incomplete when the list wraps or is set in an unusual way; `--online` gives the full list.
 - The reader page uses your browser's voices. On an iPhone, speech stops when the screen locks. For locked-screen listening, use `--audio` files or a read-aloud app with the `.listen.txt`.

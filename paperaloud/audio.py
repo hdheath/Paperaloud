@@ -25,10 +25,36 @@ from pathlib import Path
 DEFAULT_VOICES = {"Darwin": ("Samantha", "Daniel"), "Linux": ("en-us", "en-gb")}
 
 
+# Pronunciation: on by default; "user" is the reader's own term list (see pronounce.py).
+PRONOUNCE: dict = {"on": True, "user": {}}
+
+# Set by the command line: which engine to use (None = pick one), and the Piper voice model.
+CHOICE: dict = {"engine": None, "model": None}
+ENGINES = ("say", "espeak", "piper", "kokoro", "command")
+
+
 def engine() -> str | None:
-    """Return the TTS command we can use, or None."""
+    """Return the TTS engine we can use, or None."""
+    want = CHOICE["engine"]
+    if want == "piper":
+        if not shutil.which("piper"):
+            raise RuntimeError("--engine piper: the `piper` command was not found. Install it with "
+                               "`pip install piper-tts`, then download a voice (see the README).")
+        return "piper"
+    if want == "kokoro":
+        return "kokoro"
+    if want == "command" and not os.environ.get("PAPERALOUD_TTS_CMD"):
+        raise RuntimeError("--engine command needs PAPERALOUD_TTS_CMD, e.g. "
+                           "PAPERALOUD_TTS_CMD='mytts --in {text} --out {out}'")
+    if want == "say" and not shutil.which("say"):
+        raise RuntimeError("--engine say: the `say` command is only on macOS.")
+    if want == "espeak":
+        found = next((n for n in ("espeak-ng", "espeak") if shutil.which(n)), None)
+        if not found:
+            raise RuntimeError("--engine espeak: espeak-ng was not found.")
+        return found
     custom = os.environ.get("PAPERALOUD_TTS_CMD")
-    if custom:
+    if custom and want in (None, "command"):
         return "custom"
     if platform.system() == "Darwin" and shutil.which("say"):
         return "say"
@@ -56,6 +82,9 @@ def _chunks(text: str, limit: int = 3000) -> list[str]:
 
 def _speak_to_wav(text: str, voice: str | None, out: Path, rate: int | None) -> None:
     eng = engine()
+    if PRONOUNCE["on"]:
+        from .pronounce import spoken
+        text = spoken(text, PRONOUNCE["user"])
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
         tf.write(text)
         txt = tf.name
@@ -64,6 +93,18 @@ def _speak_to_wav(text: str, voice: str | None, out: Path, rate: int | None) -> 
             cmd = os.environ["PAPERALOUD_TTS_CMD"].format(text=shlex.quote(txt), out=shlex.quote(str(out)),
                                                          voice=shlex.quote(voice or ""))
             subprocess.run(cmd, shell=True, check=True)
+        elif eng == "piper":
+            # Piper reads the text on standard input. -m takes a voice name or an .onnx file.
+            model = CHOICE["model"] or voice
+            if not model:
+                raise RuntimeError("Piper needs a voice: --voice en_US-lessac-high (or a path to an .onnx file).")
+            cmd = ["piper", "-m", str(model), "-f", str(out)]
+            if rate:
+                cmd += ["--length-scale", f"{170.0 / rate:.2f}"]     # 1.0 is the voice's own pace, about 170 wpm
+            with open(txt, encoding="utf-8") as fh:
+                subprocess.run(cmd, stdin=fh, check=True, stdout=subprocess.DEVNULL)
+        elif eng == "kokoro":
+            _kokoro_to_wav(text, voice, out, rate)
         elif eng == "say":
             cmd = ["say", "-f", txt, "-o", str(out), "--file-format=WAVE", "--data-format=LEI16@22050"]
             if voice:
@@ -82,6 +123,35 @@ def _speak_to_wav(text: str, voice: str | None, out: Path, rate: int | None) -> 
             raise RuntimeError("No text-to-speech engine found (macOS `say`, or install espeak-ng).")
     finally:
         os.unlink(txt)
+
+
+_KOKORO: dict = {}
+
+
+def _kokoro_to_wav(text: str, voice: str | None, out: Path, rate: int | None) -> None:
+    """Speak with the Kokoro model (pip install kokoro soundfile). The model is loaded once."""
+    try:
+        import numpy as np
+        from kokoro import KPipeline
+    except ImportError as e:
+        raise RuntimeError("--engine kokoro needs the kokoro package: pip install kokoro soundfile "
+                           "(and `brew install espeak-ng` on a Mac).") from e
+    voice = voice or "af_heart"
+    lang = voice[0] if voice[:1] in "abefhijpz" else "a"       # voice names start with their language letter
+    if lang not in _KOKORO:
+        _KOKORO[lang] = KPipeline(lang_code=lang)
+    pieces = []
+    for _, _, audio in _KOKORO[lang](text, voice=voice, speed=(rate / 170.0 if rate else 1.0), split_pattern=r"\n+"):
+        arr = audio.detach().cpu().numpy() if hasattr(audio, "detach") else np.asarray(audio)
+        pieces.append(np.asarray(arr, dtype="float32").reshape(-1))
+        pieces.append(np.zeros(int(0.25 * 24000), dtype="float32"))          # a breath between paragraphs
+    data = np.concatenate(pieces) if pieces else np.zeros(1, dtype="float32")
+    pcm = (np.clip(data, -1.0, 1.0) * 32767).astype("<i2")
+    with wave.open(str(out), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(pcm.tobytes())
 
 
 def _join_wavs(parts: list[Path], out: Path, gap_s: float = 0.35) -> None:

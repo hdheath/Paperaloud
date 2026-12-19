@@ -88,7 +88,20 @@ def main(argv=None) -> int:
     a = ap.add_argument_group("audio (uses your computer's built-in voices: macOS `say` or espeak-ng)")
     a.add_argument("--audio", action="store_true",
                    help="also make audio: the narration, and the podcast if --podcast is on")
-    a.add_argument("--voice", default=None, help="narration voice (macOS: see `say -v '?'`)")
+    a.add_argument("--engine", choices=["say", "espeak", "piper", "kokoro", "command"], default=None,
+                   help="which voice engine: say (macOS), espeak, piper or kokoro (natural local voices, "
+                        "installed separately), or command (your own, from PAPERALOUD_TTS_CMD). Default: say or espeak")
+    a.add_argument("--voice", default=None,
+                   help="narration voice (say: see `say -v '?'`; piper: a voice name or .onnx file; kokoro: e.g. af_heart)")
+    a.add_argument("--pronounce", metavar="FILE", default=None,
+                   help="your own pronunciation list, one 'term = how to say it' per line "
+                        "(default: ~/.paperaloud/pronounce.txt if it exists)")
+    a.add_argument("--no-pronounce", action="store_true",
+                   help="send the text to the voice as written (no pronunciation rewriting)")
+    a.add_argument("--spoken-text", action="store_true",
+                   help="also write NAME.spoken.txt: exactly what the voice is given, to check or to paste into another app")
+    a.add_argument("--hard-words", action="store_true",
+                   help="list the terms a voice will probably get wrong and write NAME.pronounce.txt to fill in")
     a.add_argument("--voices", default=None, help="two podcast voices, comma-separated (e.g. Samantha,Daniel)")
     a.add_argument("--rate", type=int, default=None, help="speaking rate in words per minute")
     a.add_argument("--feed", metavar="URL", default=None,
@@ -133,9 +146,16 @@ def main(argv=None) -> int:
         args.claude = True
         args.layers = args.layers if "--layers" in (argv or sys.argv) else "overview,figures"
     if args.audio:
-        from .audio import engine
-        if not engine():
-            print("error: --audio needs macOS `say` or espeak-ng (or set PAPERALOUD_TTS_CMD)", file=sys.stderr)
+        from . import audio as _au
+        _au.CHOICE.update(engine=args.engine)
+        try:
+            found = _au.engine()
+        except RuntimeError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        if not found:
+            print("error: --audio needs a voice: macOS `say`, espeak-ng, or --engine piper / kokoro "
+                  "(see \"Voices\" in the README)", file=sys.stderr)
             return 2
     if args.claude:
         from .claude import Client, DEFAULT_MODEL, ClaudeError
@@ -240,6 +260,27 @@ def main(argv=None) -> int:
             f = stem.with_suffix(".podcast.txt")
             f.write_text(to_script_text(turns, paper.title), encoding="utf-8")
             written.append(f)
+        if args.spoken_text or args.hard_words or args.audio:
+            from . import audio as _audio
+            from .pronounce import hard_words, load_list, spoken, starter_list
+            user_terms = load_list(args.pronounce)
+            _audio.PRONOUNCE.update(on=not args.no_pronounce, user=user_terms)
+            _audio.CHOICE.update(engine=args.engine)
+            listen_text = to_text(sc, opts)
+            if args.spoken_text:
+                f = Path(str(stem) + ".spoken.txt")
+                f.write_text(listen_text if args.no_pronounce else spoken(listen_text, user_terms), encoding="utf-8")
+                written.append(f)
+            if args.hard_words:
+                hard = hard_words(listen_text, user_terms, limit=40)
+                if hard:
+                    print("  terms a voice may get wrong (times used): "
+                          + ", ".join(f"{t} ({n})" for t, n, _ in hard[:25]), file=sys.stderr)
+                    f = Path(str(stem) + ".pronounce.txt")
+                    f.write_text(starter_list(listen_text, user_terms, limit=40), encoding="utf-8")
+                    written.append(f)
+                else:
+                    print("  no uncovered terms found", file=sys.stderr)
         if args.audio:
             from .audio import narrate, voice_dialogue
             log = lambda m: print(m, file=sys.stderr)
