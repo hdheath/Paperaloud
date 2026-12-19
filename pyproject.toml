@@ -18,7 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 claude = ["anthropic>=0.40"]
-dev = ["pytest>=7", "reportlab>=4"]
+dev = ["pytest>=7", "reportlab>=4", "python-docx>=1"]
 
 [project.scripts]
 paperaloud = "paperaloud.cli:main"
