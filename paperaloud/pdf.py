@@ -1861,6 +1861,12 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
 
         level = 1 if keyword_head else (
             _looks_like_heading(l, body, last, nxt) if new_block or l.bold else 0)
+        if level and not keyword_head and not new_block and last is not None and last.kind != "heading" \
+                and abs(l.size - last.size) < 0.3 and len(last.words) >= 5 \
+                and not re.search(r"[.!?:)\]]$", last.text.strip()):
+            # Bold type picking up in the middle of a sentence (a bold abstract with a few
+            # words in another font) is still that sentence, not a heading.
+            level = 0
         if level and not keyword_head and len(l.words) <= 7 and any(
                 0 <= r[1] - l.bottom < 30 and l.x0 >= r[0] - 5 and l.x1 <= r[2] + 5
                 for r in page_regions.get(l.page) or []) and \
@@ -2233,7 +2239,8 @@ def _front_matter_junk(p: str) -> bool:
     if p.count(",") >= 4 and sum(w[:1].isupper() or w in ",&" for w in words) > 0.75 * len(words):
         return True                    # a list of names
     hits = len(_JUNK_RE.findall(p)) + len(re.findall(r"www\.|https?:", p))
-    return hits >= 2 or (hits == 1 and len(p.split()) < 60)
+    # One web address in a long paragraph of prose ("mRNAs listed at http://...") is not metadata.
+    return (hits >= 2 and hits >= len(words) / 50) or (hits == 1 and len(words) < 60)
 
 
 _ENDS = re.compile(r"[.!?:;)\]\"”’]$")
