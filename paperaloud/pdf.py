@@ -1088,7 +1088,7 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
                     best = (None, first)
                     continued = True
                     x0, x1 = first.x0, first.x1
-        if best is None and last.bottom > 0.8 * heights[last.page] and (
+        if best is None and not continued and last.bottom > 0.8 * heights[last.page] and (
                 small or not re.search(r"[.!?)\]]$", last.text.strip())):
             # The legend may run on at the top of the next page.
             nxt = [l for l in by_page.get(last.page + 1, []) if id(l) not in consumed and size_ok(l)
@@ -1104,6 +1104,10 @@ def _gather_caption(start: Line, by_page: dict, consumed: set, body: float, heig
             continue
         if CAPTION_RE.match(text) or TABLE_RE.match(text):
             break
+        if continued and best[0] is not None and not re.match(r"\(?[A-Z](?:\s?[\u2013-]\s?[A-Z]| and [A-Z])?\)", text) \
+                and (re.search(r"[.!?)]$", last.text.strip()) and last.x1 < x1 - 3 * csize
+                     or l.top - last.bottom > line_gap + 1.5):
+            break                       # the continued block is over; what follows is other small print
         low = text.lower().strip(" .:")
         if not small and start.bold and not l.bold and l.top - last.bottom > line_gap + 1.5:
             break                       # an all-bold legend followed, after a gap, by body text
