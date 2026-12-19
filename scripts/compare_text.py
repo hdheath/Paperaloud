@@ -4,7 +4,7 @@
     python scripts/compare_text.py paper.pdf reference.txt
 
 The reference can be the publisher's or PubMed Central's full text saved as plain
-text. Both texts are reduced to lowercase words, and the score is the share of
+text. Both texts are reduced to lowercase words (bare numbers dropped), and the score is the share of
 six-word sequences they have in common:
 
 - recall: how much of the reference the PDF parse recovered
@@ -30,7 +30,8 @@ N = 6
 
 
 def words(t: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", t.lower())
+    # Bare numbers are left out: citation markers ("[12]", superscripts) differ between copies.
+    return [w for w in re.findall(r"[a-z0-9]+", t.lower()) if not w.isdigit()]
 
 
 def grams(w: list[str]) -> list[str]:

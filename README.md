@@ -146,7 +146,7 @@ To measure one paper against a trusted copy of its text (for example PubMed Cent
 python scripts/compare_text.py paper.pdf reference.txt --missing
 ```
 
-Across 19 open-access papers the median was 88% of the reference's six-word sequences recovered. Most of the rest was tables and supplementary descriptions, which are skipped on purpose.
+Across 45 papers also held by PubMed Central the median was 90% of the reference's six-word sequences recovered. Most of the rest was tables, equations and supplementary descriptions, which are skipped on purpose or are not in the PDF.
 
 ## Limitations
 

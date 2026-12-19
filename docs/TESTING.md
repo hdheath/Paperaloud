@@ -166,15 +166,18 @@ is spent inside the PDF library.
 
 ## Check against PubMed Central
 
-For 19 open-access papers in these sets, the parse was compared with PubMed Central's own full text
-(`scripts/compare_text.py`): the share of the reference's six-word sequences that also occur in the parse.
+For 45 papers in these sets that are in PubMed Central, the parse was compared with PMC's own full text
+(`scripts/compare_text.py`): the share of the reference's six-word sequences that also occur in the parse,
+with bare numbers left out so citation markers don't count.
 
-- Recall: median 88% (range 77% to 94%).
-- Precision: median 86%.
+- Recall: median 90%; 39 of the 45 are above 80%.
+- Precision: median 88%.
 
 This is a strict measure, and most of the gap is not lost text. The longest missing stretches were
-tables, antibody and primer lists, and descriptions of supplementary files (skipped on purpose or not
-in the PDF at all). The parse in turn holds the abstract, digest and acknowledgements, which the
+tables, antibody and primer lists, equations, and descriptions of supplementary files (skipped on purpose
+or not in the PDF at all). The four papers near 60-70% are a method paper full of equations and three
+Nature papers whose PMC copy is the author manuscript with the full online Methods, which the journal PDF
+does not contain. The parse in turn holds the abstract, digest and acknowledgements, which the
 reference text leaves out.
 
 The comparison did find one real fault that no other check had caught: in a Nature Communications paper
