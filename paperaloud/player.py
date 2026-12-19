@@ -70,8 +70,9 @@ def build_blocks(paper: Paper, opts: RenderOptions, pdf_path: str | None = None,
                  images: bool = True, pronounce: dict | None | bool = None) -> list[dict]:
     """``pronounce``: the reader's own term list (a dict), None for the built-in list only,
     or False to hand the browser's voice the text as written."""
-    from .pronounce import spoken
-    say = (lambda t: t) if pronounce is False else (lambda t: spoken(t, pronounce or {}))
+    from .pronounce import paper_abbreviations, spoken
+    abbr = {} if pronounce is False else paper_abbreviations(paper)
+    say = (lambda t: t) if pronounce is False else (lambda t: spoken(t, pronounce or {}, abbreviations=abbr))
     display_opts = RenderOptions(**{**opts.__dict__, "speech": False})
     sc: Script = build_script(paper, display_opts)
     figs = {f.label: f for f in paper.figures}

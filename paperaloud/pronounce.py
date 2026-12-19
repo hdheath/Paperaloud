@@ -118,7 +118,7 @@ LEXICON: dict[str, str] = {
     "w/v": "weight per volume", "v/v": "volume per volume", "w/o": "without",
     "et al": "and colleagues",
     # --- more shorthand met in the test library
-    "miR": "meer", "lrRNA": "long-read RNA", "srRNA": "short-read RNA", "dRNA": "direct RNA",
+    "miR": "micro RNA", "miRs": "micro RNAs", "miR-": "micro RNA ", "lrRNA": "long-read RNA", "srRNA": "short-read RNA", "dRNA": "direct RNA",
     "scRNA": "single-cell RNA", "snRNA-Seq": "single-nucleus RNA seek", "scATAC": "single-cell attack",
     "scATAC-seq": "single-cell attack seek", "PolyA": "Poly-A", "RNase": "R-N-ace", "RNases": "R-N-aces",
     "DNase": "D-N-ace", "RNAi": "RNA-I", "CpG": "C-P-G", "CpGs": "C-P-Gs", "GFP": "G-F-P", "eGFP": "E-G-F-P",
@@ -136,7 +136,7 @@ LEXICON: dict[str, str] = {
 # Run before the lists, which would otherwise read the unit on its own ("220-nt" -> "220-nucleotides").
 _FIRST: list[tuple[re.Pattern, object]] = [
     # miR-21, miR-200c, let-7a
-    (re.compile(r"\bmiR-(\d+)([a-z]?)\b"), lambda m: f"meer {m.group(1)}" + (f" {m.group(2).upper()}" if m.group(2) else "")),
+    (re.compile(r"\bmiR-(\d+)([a-z]?)\b"), lambda m: f"micro RNA {m.group(1)}" + (f" {m.group(2).upper()}" if m.group(2) else "")),
     (re.compile(r"\blet-7([a-z]?)\b"), lambda m: "let 7" + (f" {m.group(1).upper()}" if m.group(1) else "")),
     (re.compile(r"\b(\d+)-(nt|bp|kb|aa)\b"),
      lambda m: f"{m.group(1)}-" + {"nt": "nucleotide", "bp": "base-pair", "kb": "kilobase", "aa": "amino-acid"}[m.group(2)]),
@@ -234,10 +234,21 @@ def _compile(terms) -> re.Pattern | None:
     return re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(re.escape(t) for t in terms) + r")(?![A-Za-z0-9])")
 
 
-def spoken(text: str, user: dict[str, str] | None = None, builtin: bool = True) -> str:
-    """Rewrite ``text`` so that a text-to-speech voice pronounces its technical terms."""
+def spoken(text: str, user: dict[str, str] | None = None, builtin: bool = True,
+           abbreviations: dict[str, str] | None = None) -> str:
+    """Rewrite ``text`` so that a text-to-speech voice pronounces its technical terms.
+
+    ``abbreviations`` are the ones the paper defines (see find_abbreviations): an acronym the
+    paper introduces is spelled out letter by letter unless a list says how to say it.
+    """
     user = user or {}
-    table = dict(LEXICON) if builtin else {}
+    table = {}
+    for a in (abbreviations or {}):
+        if a.isupper() and a.isalpha() and 2 <= len(a) <= 6 and a not in _FINE:
+            table[a] = "-".join(a)
+            table[a + "s"] = "-".join(a) + "s"
+    if builtin:
+        table.update(LEXICON)
     table.update(user)
     keep = {t for t, s in table.items() if not s}           # "term =" protects a term
     table = {t: s for t, s in table.items() if s}
@@ -311,7 +322,140 @@ def spoken(text: str, user: dict[str, str] | None = None, builtin: bool = True) 
     return re.sub(r"[ \t]{2,}", " ", text)
 
 
-def hard_words(text: str, user: dict[str, str] | None = None, limit: int = 60) -> list[tuple[str, int, str]]:
+# --- the paper's own abbreviations ---------------------------------------------------------
+
+_SHORT = re.compile(r"\(([A-Za-z0-9][A-Za-z0-9\-/′']{1,11})\)")
+_ABBR_ENTRY = re.compile(r"([A-Za-z0-9][A-Za-z0-9\-/′']{1,11})\s*[:,\u2013\u2014=]\s*([^;.]{3,90})(?:[;.]|$)")
+_STOP = {"a", "an", "the", "of", "and", "in", "for", "to", "by", "on", "with", "or"}
+
+
+def _long_form(short: str, before: str) -> str | None:
+    """The words in front of "(SHORT)" that it stands for, after Schwartz and Hearst (2003):
+    walk both strings from the right; each character of the short form has to be found, in order,
+    in the long form, and the first one has to start a word."""
+    letters = [c for c in short if c.isalnum()]
+    words = before.split()
+    words = words[-min(len(letters) + 5, 2 * len(letters)):]
+    cand = " ".join(words)
+    s_i, l_i = len(short) - 1, len(cand) - 1
+    while s_i >= 0:
+        c = short[s_i].lower()
+        if not c.isalnum():
+            s_i -= 1
+            continue
+        while l_i >= 0 and (cand[l_i].lower() != c or (s_i == 0 and l_i > 0 and cand[l_i - 1].isalnum())):
+            l_i -= 1
+        if l_i < 0:
+            return None
+        s_i -= 1
+        l_i -= 1
+    long = cand[l_i + 1:].strip(" ,;:-")
+    n = len(long.split())
+    if not long or n > 2 * len(letters) or n > len(letters) + 5 or len(long) <= len(short) \
+            or long.split()[0].lower() in _STOP or short.lower() in long.lower().split():
+        return None
+    return long
+
+
+def find_abbreviations(paragraphs, abbreviation_text: str = "") -> dict[str, str]:
+    """What the paper itself says its abbreviations mean: {"NMD": "nonsense-mediated decay"}.
+
+    Two sources: definitions in running text, "nonsense-mediated decay (NMD)", and an
+    Abbreviations section or footnote, "NMD, nonsense-mediated decay; UTR, untranslated region".
+    """
+    found: dict[str, str] = {}
+    for m in _ABBR_ENTRY.finditer(abbreviation_text or ""):
+        short, long = m.group(1), m.group(2).strip()
+        if any(c.isupper() for c in short) and " " not in short and len(long) > len(short):
+            found.setdefault(short, long)
+    for p in paragraphs:
+        for m in _SHORT.finditer(p):
+            short = m.group(1)
+            single = short[:-1] if short.endswith("s") and len(short) > 3 and not short[:-1].endswith("s") \
+                and any(c.isupper() for c in short[:-1]) else short
+            if sum(c.isupper() for c in single) < 1 or single.isdigit() or len(single) < 2 \
+                    or re.fullmatch(r"[A-Z]?[a-z]+", single) or re.fullmatch(r"[A-H]|[ivxIVX]+", single):
+                continue
+            long = _long_form(single, p[max(0, m.start() - 200):m.start()])
+            if long:
+                long = long.strip(" \u2019\u201d'\"")
+                if short != single and long.endswith("s"):
+                    long = long[:-1]                    # "open reading frames (ORFs)" defines ORF
+                if "," not in long and "\u00d7" not in long:
+                    found.setdefault(single, long)
+    return found
+
+
+def paper_abbreviations(paper) -> dict[str, str]:
+    """find_abbreviations for a parsed paper: running text, legends, and any Abbreviations section."""
+    paras = [paper.abstract or ""]
+    listed = []
+    for s in paper.sections:
+        for sec in s.walk():
+            if sec.title.lower().strip(" .:").startswith("abbreviation"):
+                listed += sec.paragraphs
+            elif s.kind != "references":
+                paras += sec.paragraphs
+    for p in paras:                                      # "Abbreviations: NMD, nonsense-mediated decay; ..."
+        m = re.search(r"\bAbbreviations?(?: used)?\s*:\s*(.+)", p)
+        if m:
+            listed.append(m.group(1))
+    paras += [f.caption for f in paper.figures]
+    return find_abbreviations(paras, " ; ".join(listed))
+
+
+def expand_abbreviations(text: str, abbr: dict[str, str], mode: str = "first") -> str:
+    """Say an abbreviation in full where a listener needs it.
+
+    A reader can glance back to where "NPC" was defined; a listener cannot. With mode "first"
+    (the default) the full form is spoken the first time the abbreviation comes up in each
+    section, and the short form after that. "all" always speaks the full form; "none" never.
+    Where the paper defines it, "nonsense-mediated decay (NMD)" becomes "nonsense-mediated
+    decay, or NMD,". Sections are the "Section: ..." lines of the listening text.
+    """
+    # Terms every reader in the field knows are not spelled out again: only the paper's own.
+    abbr = {a: l for a, l in (abbr or {}).items() if a not in LEXICON and a not in _FINE and a + "s" not in LEXICON}
+    if not abbr or mode == "none":
+        return text
+    whole_paper: set[str] = set()
+    pat = re.compile(r"(?<![A-Za-z0-9\-])(" + "|".join(re.escape(a) for a in sorted(abbr, key=len, reverse=True))
+                     + r")(s?)(?![A-Za-z0-9])")
+    out = []
+    for part in re.split(r"(?m)^(?=Section: )", text):
+        seen: set[str] = whole_paper if mode == "once" else set()
+
+        def sub(m: re.Match) -> str:
+            a, plural = m.group(1), m.group(2)
+            long = abbr[a]
+            before = part[max(0, m.start() - len(long) - 12):m.start()]
+            defined_here = long.lower().rstrip("s") in before.lower() and before.rstrip().endswith("(")
+            if defined_here:
+                seen.add(a)
+                return m.group(0)                      # tidied to ", or NMD," below
+            if mode != "all" and a not in seen and \
+                    long.lower().rstrip("s") in part[max(0, m.start() - 160):m.start()].lower():
+                seen.add(a)                            # the full form was said a moment ago
+                return m.group(0)
+            if mode == "all" or a not in seen:
+                seen.add(a)
+                full = long + ("s" if plural and not long.endswith("s") else "")
+                if re.search(r"(?:^|[.!?:]\s|\n)$", part[max(0, m.start() - 2):m.start()]):
+                    full = full[:1].upper() + full[1:]          # starts a sentence
+                elif full.split()[0].istitle() and len(full.split()) > 1 and not full.split()[1][:1].isupper():
+                    full = full[:1].lower() + full[1:]          # "Alternative splicing" mid-sentence
+                return full if mode == "all" else f"{full} ({a}{plural})"
+            return m.group(0)
+        part = pat.sub(sub, part)
+        out.append(part)
+    text = "".join(out)
+    # "long form (ABBR)" reads better aloud as "long form, or ABBR,"
+    text = re.sub(r"\s\(((?:" + "|".join(re.escape(a) for a in sorted(abbr, key=len, reverse=True))
+                  + r")s?)\)(\s?[,.;:])?", lambda m: f", or {m.group(1)}" + (m.group(2) or ","), text)
+    return text
+
+
+def hard_words(text: str, user: dict[str, str] | None = None, limit: int = 60,
+               abbreviations: dict[str, str] | None = None) -> list[tuple[str, int, str]]:
     """Terms no layer covers that a voice will probably get wrong: (term, count, what it would be read as).
 
     These are words that mix capitals with lower case or digits ("HuR", "Xrn1", "nanoCAGE") and
@@ -331,7 +475,7 @@ def hard_words(text: str, user: dict[str, str] | None = None, limit: int = 60) -
             continue
         if re.fullmatch(r"[A-Z][a-z]+s?\d{0,2}", tok) and len(tok) > 6:     # "Figure1", "Table2"
             continue
-        if spoken(tok, user) != tok:                                        # a rule takes care of it
+        if tok in (abbreviations or {}) or spoken(tok, user, abbreviations=abbreviations) != tok:   # covered
             continue
         seen[tok] += 1
     return [(t, n, t) for t, n in seen.most_common(limit)]

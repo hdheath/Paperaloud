@@ -96,6 +96,9 @@ def main(argv=None) -> int:
     a.add_argument("--pronounce", metavar="FILE", default=None,
                    help="your own pronunciation list, one 'term = how to say it' per line "
                         "(default: ~/.paperaloud/pronounce.txt if it exists)")
+    a.add_argument("--abbreviations", choices=["first", "once", "all", "none"], default="first",
+                   help="say the paper's own abbreviations in full: the first time in each section (default), "
+                        "once in the paper, always, or never")
     a.add_argument("--no-pronounce", action="store_true",
                    help="send the text to the voice as written (no pronunciation rewriting)")
     a.add_argument("--spoken-text", action="store_true",
@@ -265,17 +268,27 @@ def main(argv=None) -> int:
             written.append(f)
         if args.spoken_text or args.hard_words or args.audio:
             from . import audio as _audio
-            from .pronounce import hard_words, load_list, spoken, starter_list
+            from .pronounce import (expand_abbreviations, hard_words, load_list, paper_abbreviations, spoken,
+                                    starter_list)
             user_terms = load_list(args.pronounce)
-            _audio.PRONOUNCE.update(on=not args.no_pronounce, user=user_terms)
+            abbr = paper_abbreviations(paper)
+            _audio.PRONOUNCE.update(on=not args.no_pronounce, user=user_terms, abbr=abbr)
             _audio.CHOICE.update(engine=args.engine)
             listen_text = to_text(sc, opts)
+            if not args.no_pronounce:
+                listen_text = expand_abbreviations(listen_text, {a: l for a, l in abbr.items() if a not in user_terms},
+                                                   args.abbreviations)
             if args.spoken_text:
                 f = Path(str(stem) + ".spoken.txt")
-                f.write_text(listen_text if args.no_pronounce else spoken(listen_text, user_terms), encoding="utf-8")
+                f.write_text(listen_text if args.no_pronounce else spoken(listen_text, user_terms, abbreviations=abbr),
+                             encoding="utf-8")
                 written.append(f)
             if args.hard_words:
-                hard = hard_words(listen_text, user_terms, limit=40)
+                if abbr:
+                    print(f"  the paper defines {len(abbr)} abbreviations: "
+                          + ", ".join(f"{a} = {l}" for a, l in list(abbr.items())[:12])
+                          + (" ..." if len(abbr) > 12 else ""), file=sys.stderr)
+                hard = hard_words(listen_text, user_terms, limit=40, abbreviations=abbr)
                 if hard:
                     print("  terms a voice may get wrong (times used): "
                           + ", ".join(f"{t} ({n})" for t, n, _ in hard[:25]), file=sys.stderr)
@@ -287,7 +300,7 @@ def main(argv=None) -> int:
         if args.audio:
             from .audio import narrate, voice_dialogue
             log = lambda m: print(m, file=sys.stderr)
-            written.append(narrate(to_text(sc, opts), Path(str(stem) + ".listen"), voice=args.voice,
+            written.append(narrate(listen_text, Path(str(stem) + ".listen"), voice=args.voice,
                                    rate=args.rate, log=log))
             if args.podcast and turns:
                 voices = tuple(v.strip() for v in args.voices.split(",")) if args.voices else None

@@ -97,6 +97,7 @@ The main options:
 | `--audio`, `--voice`, `--voices`, `--rate` | Make `.m4a` audio with macOS `say` (or espeak-ng on Linux). If `ffmpeg` is installed, each section becomes a chapter mark you can skip between. |
 | `--engine say\|espeak\|piper\|kokoro\|command` | Which voice makes the audio (see "Voices and pronunciation") |
 | `--pronounce FILE`, `--no-pronounce` | Your own pronunciation list; or switch pronunciation rewriting off |
+| `--abbreviations first\|once\|all\|none` | How often the paper's own abbreviations are said in full (default: first time in each section) |
 | `--hard-words` | List the terms a voice will probably get wrong and write a list file to fill in |
 | `--spoken-text` | Also write `.spoken.txt`: exactly what the voice is given |
 | `--library FOLDER`, `--find` | Where to search when you give words instead of a file (default `~/Zotero/storage`, or `$PAPERALOUD_LIBRARY`). Only file names are read. |
@@ -130,13 +131,15 @@ A voice reads what it is given, and scientific text is full of things voices get
 | Written | Given to the voice |
 |---|---|
 | `eIF4E mRNA has uORFs` | E-I-F-4-E messenger RNA has upstream ORFs |
-| `miR-21 and lncRNAs by RNA-seq` | meer 21 and long non-coding RNAs by RNA seek |
+| `miR-21 and lncRNAs by RNA-seq` | micro RNA 21 and long non-coding RNAs by RNA seek |
 | `AUG and CUG start codons` | A-U-G and C-U-G start codons |
 | `MKRN1 and RBM10` | M-K-R-N-1 and R-B-M-10 |
 | `a 220-nt reporter`, `150 kDa`, `Xrn1−/−` | a 220-nucleotide reporter, 150 kilodaltons, X-R-N-1 null |
 | a 40-letter primer sequence | a sequence of 40 nucleotides |
 
 Three layers do this: your own list, a built-in list of about 300 molecular biology and genomics terms (`paperaloud/pronounce.py`), and general rules (gene symbols with no vowel are spelled out, short motifs are spelled, long sequences are replaced by their length).
+
+**The paper's own abbreviations.** Most papers define their shorthand as they go ("neural progenitor cells (NPCs)") or in an Abbreviations list. paperaloud collects those definitions and uses them in two ways. An acronym the paper defines is spelled out letter by letter ("A-R-E", not the word "are"). And because a listener cannot glance back, the full form is spoken the first time the abbreviation comes up in each section: "heavy polyribosome-associated, or H-P-R, transcripts". Change how often with `--abbreviations first|once|all|none`. Abbreviations everyone in the field knows (mRNA, UTR, ORF) are not spelled out again. `--hard-words` prints the definitions it found, so you can check them.
 
 **Make it say things your way.** Every lab says some things differently ("you-orf" or "upstream ORF"?). Put your choices in a list, one per line:
 

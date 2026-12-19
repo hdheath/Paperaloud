@@ -26,7 +26,7 @@ DEFAULT_VOICES = {"Darwin": ("Samantha", "Daniel"), "Linux": ("en-us", "en-gb")}
 
 
 # Pronunciation: on by default; "user" is the reader's own term list (see pronounce.py).
-PRONOUNCE: dict = {"on": True, "user": {}}
+PRONOUNCE: dict = {"on": True, "user": {}, "abbr": {}}
 
 # Set by the command line: which engine to use (None = pick one), and the Piper voice model.
 CHOICE: dict = {"engine": None, "model": None}
@@ -84,7 +84,7 @@ def _speak_to_wav(text: str, voice: str | None, out: Path, rate: int | None) -> 
     eng = engine()
     if PRONOUNCE["on"]:
         from .pronounce import spoken
-        text = spoken(text, PRONOUNCE["user"])
+        text = spoken(text, PRONOUNCE["user"], abbreviations=PRONOUNCE.get("abbr"))
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
         tf.write(text)
         txt = tf.name

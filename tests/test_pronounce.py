@@ -18,7 +18,7 @@ from paperaloud.pronounce import hard_words, load_list, spoken, starter_list
 @pytest.mark.parametrize("src,want", [
     ("eIF4E mRNA has uORFs", "E-I-F-4-E messenger RNA has upstream ORFs"),
     ("AUG and CUG start codons", "A-U-G and C-U-G start codons"),
-    ("miR-21 and lncRNAs by RNA-seq", "meer 21 and long non-coding RNAs by RNA seek"),
+    ("miR-21 and lncRNAs by RNA-seq", "micro RNA 21 and long non-coding RNAs by RNA seek"),
     ("the 3-prime UTR", "the 3-prime U-T-R"),
     ("MKRN1 and RBM10", "M-K-R-N-1 and R-B-M-10"),
     ("poly(A) tails and m6A", "poly-A tails and M-6-A"),
@@ -148,3 +148,36 @@ def test_reader_page_speaks_the_rewritten_text(sample_pdf):
     assert said == "The upstream ORF in each messenger RNA was mapped by RNA seek."
     pairs = [p for b in build_blocks(paper, RenderOptions(), None, images=False, pronounce=False) for p in b["s"]]
     assert next(p for p in pairs if "uORF" in p[0])[1].startswith("The uORF in each mRNA")
+
+
+def test_paper_abbreviations_are_found():
+    from paperaloud.pronounce import find_abbreviations
+    paras = ["Transcripts with a premature termination codon (PTC) are removed by nonsense-mediated decay (NMD).",
+             "We differentiated neural progenitor cells (NPCs) and counted open reading frames (ORFs).",
+             "Cells were grown (see Methods) at high density (HD) in panel (A) for five (5) days."]
+    found = find_abbreviations(paras, "LPR, light polyribosome; HPR: heavy polyribosome.")
+    assert found == {"LPR": "light polyribosome", "HPR": "heavy polyribosome",
+                     "PTC": "premature termination codon", "NMD": "nonsense-mediated decay",
+                     "NPC": "neural progenitor cell", "ORF": "open reading frame", "HD": "high density"}
+
+
+def test_abbreviations_are_said_in_full_where_a_listener_needs_them():
+    from paperaloud.pronounce import expand_abbreviations
+    abbr = {"NPC": "neural progenitor cell", "HPR": "heavy polyribosome", "UTR": "untranslated region"}
+    text = ("Section: Results.\nWe made neural progenitor cells (NPCs). NPCs grew well. HPR transcripts were long. "
+            "The UTR was short.\nSection: Discussion.\nIn NPCs the HPR set changed. NPCs again.")
+    out = expand_abbreviations(text, abbr)
+    assert "neural progenitor cells, or NPCs." in out and "NPCs grew well" in out      # defined here: not repeated
+    assert "Heavy polyribosome, or HPR, transcripts were long" in out                   # first use, starts a sentence
+    assert "The UTR was short" in out                                                   # known to the field: left alone
+    assert "In neural progenitor cells, or NPCs, the heavy polyribosome, or HPR, set changed. NPCs again." in out
+    once = expand_abbreviations(text, abbr, "once")
+    assert "In NPCs the HPR set changed" in once
+    assert expand_abbreviations(text, abbr, "none") == text
+    assert "In neural progenitor cells the heavy polyribosome set" in expand_abbreviations(text, abbr, "all")
+
+
+def test_defined_acronyms_are_spelled():
+    assert spoken("ARE and FASE sets", abbreviations={"ARE": "AU-rich element", "FASE": "fraction-associated skipped exon"}) \
+        == "A-R-E and F-A-S-E sets"
+    assert spoken("ARE and FASE sets") == "ARE and FASE sets"
