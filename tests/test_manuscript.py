@@ -349,3 +349,32 @@ def test_control_characters():
     from paperaloud.epub import escape
     assert _norm("a be\x00er pa\x00ern\x07 here") == "a better pattern here"
     assert escape("a <b> \x01c") == "a &lt;b&gt; c"
+
+
+def test_legend_continued_on_next_page(tmp_path):
+    """Cell Press style: the legend stops at "(legend continued on next page)" and the remaining
+    panels sit in small print at the foot of the following page, above other small print."""
+    path = str(tmp_path / "continued.pdf")
+    c = canvas.Canvas(path, pagesize=letter)
+    body = _wrap(c, FILLER * 9, "Times-Roman", 10, W - 144)
+    y = _lines(c, 72, H - 80, "Times-Bold", 12, ["Results"]) - 2
+    _lines(c, 72, y, "Times-Roman", 10, body[:8], 13)
+    c.rect(120, 250, 300, 300, fill=1)
+    y = _lines(c, 72, 130, "Times-Bold", 7.5, ["Figure 1. Dose changes the reporter signal"], 9.5)
+    y = _lines(c, 72, y, "Times-Roman", 7.5, ["(A) Design of the reporter used in every panel of this figure and the next one.",
+                                              "(B) Signal in the three replicate cultures, plotted by dose given."], 9.5)
+    _lines(c, 400, y, "Times-Italic", 7.5, ["(legend continued on next page)"])
+    c.showPage()
+    y = _lines(c, 72, H - 80, "Times-Roman", 10, body[8:30], 13)
+    y = _lines(c, 72, 160, "Times-Roman", 7.5, ["(C) The same measurement repeated in a second cell line with matched doses.",
+                                                "Bars show the mean of the replicates.",
+                                                "(D and E) Controls without the reporter gave no signal at any dose."], 9.5)
+    _lines(c, 72, y - 14, "Times-Roman", 7.5, ["Present address: an institute that has nothing to do with the legend above."], 9.5)
+    c.showPage()
+    c.save()
+    p = parse_pdf(path)
+    cap = p.figures[0].caption
+    assert "(B) Signal" in cap and "(C) The same measurement" in cap and "(D and E) Controls" in cap
+    assert "continued" not in cap and "Present address" not in cap
+    text = " ".join(q for s in p.sections for t in s.walk() for q in t.paragraphs)
+    assert "second cell line" not in text

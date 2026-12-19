@@ -103,6 +103,33 @@ def _meta(doc, *names) -> list[str]:
     return out
 
 
+def _page_authors(doc) -> list[str]:
+    """Author names from the page itself, when the citation meta tags are missing."""
+    def tidy(t):
+        t = re.sub(r"\s+", " ", re.sub(r"[*\u2020\u2021\u00a7#\d]+", " ", t)).strip(" ,;")
+        return t if 1 < len(t.split()) <= 6 and not re.search(r"@|\b(?:University|Institute|Department)\b", t) else ""
+
+    # ScienceDirect and others: one element per author with given name and surname inside
+    names = []
+    for sur in doc.xpath("//*[contains(concat(' ', normalize-space(@class), ' '), ' surname ')]"):
+        box = sur.getparent()
+        given = box.xpath(".//*[contains(@class, 'given-name')]") if box is not None else []
+        name = tidy(((given[0].text_content() + " ") if given else "") + sur.text_content())
+        if name and name not in names:
+            names.append(name)
+    if names:
+        return names
+    # arXiv (LaTeXML): one span with the names separated by commas
+    for el in doc.xpath("//*[contains(@class, 'ltx_personname')]"):
+        for sup in el.xpath(".//sup"):
+            sup.text = " "
+        for part in re.split(r",|\band\b|\n", el.text_content()):
+            name = tidy(part)
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
 def parse_html(path: str | Path) -> Paper:
     data = Path(path).read_bytes()
     doc = lxml_html.fromstring(data)
@@ -114,7 +141,11 @@ def parse_html(path: str | Path) -> Paper:
     if not authors:
         joined = _meta(doc, "citation_authors")
         authors = [a.strip() for a in joined[0].split(";") if a.strip()] if joined else []
-    paper.authors = authors
+    if not authors:
+        authors = _page_authors(doc)
+    # "Rivera, Ana" -> "Ana Rivera", so the byline reads naturally aloud
+    paper.authors = [" ".join(reversed([x.strip() for x in a.split(",", 1)])) if a.count(",") == 1 else a
+                     for a in authors]
     paper.journal = (_meta(doc, "citation_journal_title") or [""])[0]
     paper.doi = (_meta(doc, "citation_doi", "dc.identifier") or [""])[0].replace("doi:", "").strip()
     if not paper.doi.startswith("10."):

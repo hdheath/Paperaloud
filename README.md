@@ -112,6 +112,12 @@ Claude's responses are cached in `~/.cache/paperaloud/`, so re-running a paper d
 paperaloud "Research Strategy draft.docx" -o ~/listen/ --skip-bracketed
 ```
 
+**Saved web pages (.html) work as well**, for example a Zotero snapshot or a page saved from the browser. The article's own headings give the structure, which avoids most PDF layout problems. In a check on one Cell Reports Methods paper, the web page and the PDF gave nearly the same text (about 95% shared each way).
+
+```bash
+paperaloud "saved article.html" -o ~/listen/
+```
+
 ### How PDF parsing works
 
 A PDF only has characters at positions, so `paperaloud/pdf.py` rebuilds the structure in stages:
@@ -169,6 +175,7 @@ Across 45 papers also held by PubMed Central the median was 92% of the reference
 - The reader page uses your browser's voices. On an iPhone, speech stops when the screen locks. For locked-screen listening, use `--audio` files or a read-aloud app with the `.listen.txt`.
 - Scanned PDFs with no text layer need OCR first (`ocrmypdf in.pdf out.pdf`).
 - Tables are skipped. If a lot of sentence-like text is skipped as table content, a note says so.
+- Web-page input is a general reader, not tuned per publisher. It was tried on three saved pages (ScienceDirect, arXiv, PubMed). A PubMed page holds only the abstract. Pages that load their text with scripts after opening may come out empty; a browser "Save as" or Zotero snapshot usually keeps the text.
 - Word input reads paragraphs only: text inside tables and text boxes is not read, and figure pictures are not extracted. Displayed equations come out of a PDF as scattered symbols; in the listening text, sentences that are mostly symbols are replaced by "Equation omitted." Light notation in ordinary sentences is kept, and some equation debris still gets through in math-heavy papers.
 - Labels inside multi-panel figures are occasionally taken for subsection headings.
 - Large PDFs with very detailed vector figures are slow: one 47 MB paper took over three minutes.
@@ -183,4 +190,4 @@ pip install -e ".[dev]"
 pytest                      # builds a synthetic two-column PDF and a JATS fixture
 ```
 
-Code layout: `model.py` (Paper/Section/Figure), `jats.py`, `docx.py`, `pdf.py` and `layout.py` (PDF parsing), `meta.py` (DOI/journal/year), `clean.py` (citations and speech), `render.py` (txt/md/json/chapters), `player.py` (HTML reader), `epub.py`, `digest.py`, `feed.py`, `library.py`, `claude.py` (explanation layers), `podcast.py`, `audio.py`, `fetch.py`, `cli.py`.
+Code layout: `model.py` (Paper/Section/Figure), `jats.py`, `docx.py`, `htmlin.py`, `pdf.py` and `layout.py` (PDF parsing), `meta.py` (DOI/journal/year), `clean.py` (citations and speech), `render.py` (txt/md/json/chapters), `player.py` (HTML reader), `epub.py`, `digest.py`, `feed.py`, `library.py`, `claude.py` (explanation layers), `podcast.py`, `audio.py`, `fetch.py`, `cli.py`.
