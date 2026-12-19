@@ -1646,6 +1646,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                 and l.font == last.font and l.bold == last.bold and l.color == last.color \
                 and abs(l.size - last.size) < 0.3 and l.page == last.page \
                 and -1.5 <= l.top - last.bottom < 1.2 * l.height and len(target().title.split()) < 20 \
+                and not re.match(r"\d{1,2}\.\d{1,2}\.?\s+[A-Z]", text) \
                 and last.text.lower().strip(" .:") not in MAJOR_WORDS:
             t = target()
             t.title = _fix_primes(_join_title(t.title, text))
@@ -1807,6 +1808,11 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             else:
                 last = l
                 continue           # stray bold text (figure labels) inside references / legends
+        if level and not keyword_head and l.page == first_page and len(text.split()) <= 9 and re.search(
+                r"\b(?:University|Universit[éa]t|Institute|Department|College|School of|Hospital|Laborator(?:y|ies)|"
+                r"Center for|Centre for)\b|@\w+\.", text):
+            last = l
+            continue               # an affiliation or e-mail line in the author block
         if level and paper.journal and re.sub(r"\W+", "", text.lower()) == re.sub(r"\W+", "", paper.journal.lower()):
             last = l
             continue               # the journal's name, printed as a banner
@@ -1819,7 +1825,8 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
             if last is not None and last.kind == "heading" and abs(l.size - last.size) < 0.3 \
                     and l.font == last.font and last.text.lower().strip(" .:") not in MAJOR_WORDS \
                     and l.top - last.bottom < l.height * 1.2 and target() is not None and not para \
-                    and not target().paragraphs and not target().subsections and not keyword_head:
+                    and not target().paragraphs and not target().subsections and not keyword_head \
+                    and not re.match(r"\d{1,2}\.\d{1,2}\.?\s+[A-Z]", text):     # "3.1 ..." starts its own
                 t = target()
                 t.title = _join_title(t.title, text)
                 if t is cur and not cur_sub:
