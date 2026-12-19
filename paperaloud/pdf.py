@@ -1610,6 +1610,7 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
     para: list[str] = []
     caption: tuple[str, list[str], float, Line] | None = None   # (label, lines, size, last line)
     in_table = False
+    table_box = None            # [page, top, bottom] of the table being skipped, or just skipped
     table_prose = 0
     head_size: dict[int, float] = {}
     head_style: dict[int, tuple] = {}
@@ -1753,11 +1754,17 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
         if TABLE_RE.match(text) and new_block:
             flush_para()
             in_table = True
+            table_box = [l.page, l.top, l.bottom]
             last = l
             continue
         if in_table and len(text.split()) <= 5 and \
-                re.sub(r"^[\dIVX.\s]+", "", text.lower()).strip(" .:") in MAJOR_WORDS:
-            in_table = False           # "References", "Discussion": the table is over
+                re.sub(r"^[\dIVX.\s]+", "", text.lower()).strip(" .:") in MAJOR_WORDS and \
+                not any(o is not l and abs(o.top - l.top) < 3 and abs(o.size - l.size) < 0.2
+                        and o.bold == l.bold and len(o.words) <= 5
+                        for o in by_page.get(l.page, [])):
+            # "References", "Discussion": the table is over. (A column header such as
+            # "Reference" shares its row with the other column headers and does not count.)
+            in_table = False
         if in_table:
             if (abs(l.size - body) < 0.4 or (small_zone and small_body and abs(l.size - small_body) < 0.4
                                              and l.fig <= 0.5)) \
@@ -1773,8 +1780,15 @@ def parse_pdf(path, max_pages: int | None = None) -> Paper:
                         abs(l.size - main_body) < 0.4
                         or (small_zone and small_body and abs(l.size - small_body) < 0.4)):
                     table_prose += len(l.words)      # looked like text, treated as table
+                if table_box and l.page == table_box[0]:
+                    table_box[2] = max(table_box[2], l.bottom)
                 last = l
                 continue
+        elif table_box and l.page == table_box[0] and table_box[1] <= l.top <= table_box[2] + 2 \
+                and abs(l.size - main_body) >= 0.4 and len(l.words) <= 8:
+            # A wide table over two text columns: its right-hand columns come up in reading
+            # order only after the text under its left half. Still table, still skipped.
+            continue
 
         # Methods and the sections after them are often set in smaller type;
         # judge their lines against that size, not the main text's.

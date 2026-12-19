@@ -378,3 +378,41 @@ def test_legend_continued_on_next_page(tmp_path):
     assert "continued" not in cap and "Present address" not in cap
     text = " ".join(q for s in p.sections for t in s.walk() for q in t.paragraphs)
     assert "second cell line" not in text
+
+
+def test_wide_table_over_two_columns(tmp_path):
+    """A table across both text columns: its right half comes up in reading order after the
+    text under its left half, and a column called "Reference" is not the reference list."""
+    path = str(tmp_path / "wide.pdf")
+    c = canvas.Canvas(path, pagesize=letter)
+    colw = (W - 144 - 20) / 2
+    left, right = 72, 72 + colw + 20
+    body = _wrap(c, FILLER * 12, "Times-Roman", 10, colw)
+    y = _lines(c, left, H - 80, "Times-Bold", 12, ["Results"]) - 2
+    _lines(c, left, y, "Times-Roman", 10, body[:40], 13)
+    _lines(c, right, H - 80, "Times-Roman", 10, body[40:86], 13)
+    c.showPage()
+    y = _lines(c, left, H - 80, "Times-Roman", 8, ["Table 1. Genes examined in this made-up study"], 12)
+    xs = [left, left + 110, right + 20, right + 170]
+    rows = [("Gene name", "Tissue", "Proposed function", "Reference")] + \
+           [(g, "liver", "Not known", str(n)) for g, n in zip(["AAA1", "BBB2", "CCC3", "DDD4"], [12, 14, 15, 19])]
+    for k, row in enumerate(rows):
+        for x, cell in zip(xs, row):
+            _lines(c, x, y, "Times-Bold" if k == 0 else "Times-Roman", 8, [cell])
+        y -= 11
+    under = _wrap(c, "Below the table the left column carries on with ordinary prose about the genes. " * 4
+                  + "The sentence that crosses the columns starts here and", "Times-Roman", 10, colw)
+    _lines(c, left, y - 14, "Times-Roman", 10, under, 13)
+    over = _wrap(c, "finishes on the right, under the other half of the table. " + FILLER * 2, "Times-Roman", 10, colw)
+    yr = _lines(c, right, y - 14, "Times-Roman", 10, over, 13) - 8
+    yr = _lines(c, right, yr, "Times-Bold", 12, ["Discussion"]) - 2
+    _lines(c, right, yr, "Times-Roman", 10, _wrap(c, "The made-up genes behave much as expected in every tissue. " * 4,
+                                                   "Times-Roman", 10, colw), 13)
+    c.showPage()
+    c.save()
+    p = parse_pdf(path)
+    assert not any(s.kind == "references" for s in p.sections)
+    assert [s.kind for s in p.sections] == ["results", "discussion"]
+    text = p.sections[0].all_text()
+    assert "starts here and finishes on the right" in text
+    assert "Not known" not in text and "Proposed function" not in text
